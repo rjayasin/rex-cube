@@ -34,8 +34,8 @@ func TestEffects(t *testing.T) {
 }
 
 func TestDemoRuns(t *testing.T) {
-	if len(demoRuns) != 27 {
-		t.Errorf("the demo fills %d terminals, want 27", len(demoRuns))
+	if len(demoRuns) != 31 {
+		t.Errorf("the demo fills %d terminals, want 31", len(demoRuns))
 	}
 	for id := range 54 {
 		delete(demoRuns, stickerName(id))

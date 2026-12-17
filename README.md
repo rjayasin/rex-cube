@@ -38,8 +38,10 @@ rexcube doesn't change your Rex settings. Quitting closes its tab and ends
 whatever is running in it, and asks first if that is more than idle shells.
 Closing the tab doesn't ask.
 
-The demo runs `top`, `vim`, `less`, a few one-off commands and some small animations
-([`demo.go`](demo.go)) in 27 of the terminals. `q` stops an animation, `top` or `less`.
+The demo runs `top`, `htop`, `cmatrix`, `vim`, `less`, `git log -p`, a few one-off commands
+and some small animations ([`demo.go`](demo.go)) in 31 of the terminals. `q` stops all of
+them but `vim`. `htop`, `cmatrix` and `cowsay` have to be installed, for example with
+Homebrew. Without one, its terminal only says that it wasn't found.
 
 ## How it works
 
