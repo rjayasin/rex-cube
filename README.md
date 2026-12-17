@@ -100,7 +100,7 @@ can take two moves, but the 3D view combines them with any change of viewing ang
 rotation, the shortest from what is on the screen to the new position.
 
 `=` solves the cube by undoing the moves in reverse order, after merging repeated turns of
-the same layer.
+the same layer. It ends with the green face in the grid and the 3D view facing it.
 
 ### The panes (`board.go`)
 

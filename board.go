@@ -677,22 +677,28 @@ func (b *Board) Do(ms []Move) {
 }
 
 // ShowFace turns the whole cube to put a face in the panes, and the view back to the
-// front, however it was dragged. It may take two moves, but they are seen as one.
+// front, however it was dragged.
 func (b *Board) ShowFace(face int) {
 	b.jobs <- func() {
 		ms := b.cube.FaceMoves(face)
-		turned := identity
-		for _, m := range ms {
-			b.history = append(b.history, m)
-			b.cube.Apply(m)
-			turned = m.matrix(1).mul(turned)
-		}
-		start := time.Now()
-		d, flow := b.view.Present(b.cube, turned, b.pace(len(b.jobs)))
-		if len(ms) > 0 {
-			b.view.Record(b.history)
-			b.follow(flow, start, d)
-		}
+		b.history = append(b.history, ms...)
+		b.view.Record(b.history)
+		b.present(ms)
+	}
+}
+
+// present makes turns of the whole cube, if any, and turns the view back to the front.
+// They are seen as one motion.
+func (b *Board) present(ms []Move) {
+	turned := identity
+	for _, m := range ms {
+		b.cube.Apply(m)
+		turned = m.matrix(1).mul(turned)
+	}
+	start := time.Now()
+	d, flow := b.view.Present(b.cube, turned, b.pace(len(b.jobs)))
+	if len(ms) > 0 {
+		b.follow(flow, start, d)
 	}
 }
 
@@ -710,18 +716,24 @@ func (b *Board) Undo() {
 	}
 }
 
-// Solve plays the history backwards.
+// Solve plays the history backwards, which ends with the green face in front as it was
+// at the start. The view turns back to it too.
 func (b *Board) Solve() {
 	b.jobs <- func() {
 		ms := Unwind(b.history)
 		b.history = nil
 		b.view.Record(nil)
-		for i, m := range ms {
+		last := len(ms) // where the whole-cube turns at the end start
+		for last > 0 && len(ms[last-1].Layers) == 3 {
+			last--
+		}
+		for i, m := range ms[:last] {
 			if b.closing.Load() {
 				return
 			}
 			b.Turn(m, len(ms)-i)
 		}
+		b.present(ms[last:])
 	}
 }
 
