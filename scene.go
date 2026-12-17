@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
-	"compress/zlib"
+	"compress/flate"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
+	"hash/adler32"
+	"math"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +30,9 @@ type Scene struct {
 	expires  time.Time
 	hidden   bool // another tab is showing
 	size     Size
+	camera   Camera    // where the view is headed; pose.Camera glides there
+	moved    time.Time // when something last moved
+	rate     string    // how the last motion went, for `cube fps`
 
 	wake  chan struct{}
 	image int // the Kitty image ID now showing
@@ -35,7 +42,7 @@ const textRows = 4
 
 func NewScene(size Size) *Scene {
 	return &Scene{
-		pose: Pose{Cube: NewCube(), Camera: defaultCamera}, size: size,
+		pose: Pose{Cube: NewCube(), Camera: defaultCamera}, camera: defaultCamera, size: size,
 		solved: true, wake: make(chan struct{}, 1), image: 1,
 	}
 }
@@ -68,7 +75,7 @@ func (s *Scene) Settle(c Cube) {
 // Orbit turns the view by a number of cells, as dragged.
 func (s *Scene) Orbit(dx, dy int) {
 	s.update(func() {
-		c := &s.pose.Camera
+		c := &s.camera
 		c.Yaw += float64(dx*s.size.CellW) * 0.008
 		c.Pitch = min(max(c.Pitch+float64(dy*s.size.CellH)*0.008, -1.5), 1.5)
 	})
@@ -103,48 +110,136 @@ func (s *Scene) Visible() (ids [54]bool, hidden bool) {
 	return ids, s.hidden
 }
 
+// ResetView goes back to the starting view, by the shorter way round.
+func (s *Scene) ResetView() {
+	s.update(func() {
+		turns := math.Round((s.camera.Yaw - defaultCamera.Yaw) / (2 * math.Pi))
+		s.camera = Camera{Yaw: defaultCamera.Yaw + turns*2*math.Pi, Pitch: defaultCamera.Pitch}
+	})
+}
+
+// step moves everything on by dt and reports whether anything is still moving.
+func (s *Scene) step(now time.Time, dt time.Duration) bool {
+	moving := false
+	if s.pose.Move != nil {
+		t := min(float64(now.Sub(s.started))/float64(max(s.duration, 1)), 1)
+		s.pose.Progress = t * t * (3 - 2*t)
+		moving = true
+	}
+	// The mouse is reported a whole character at a time, so follow it smoothly.
+	c, to := &s.pose.Camera, s.camera
+	if dy, dp := to.Yaw-c.Yaw, to.Pitch-c.Pitch; math.Abs(dy)+math.Abs(dp) > 0.002 {
+		k := 1 - math.Exp(-dt.Seconds()*22)
+		c.Yaw, c.Pitch = c.Yaw+dy*k, c.Pitch+dp*k
+		moving = true
+	} else {
+		*c = to
+	}
+	if moving {
+		s.moved = now
+	}
+	return moving
+}
+
+const (
+	frameTime = time.Second / 60
+	restDelay = 120 * time.Millisecond // how long after a motion to sharpen the view
+
+	// The image's shorter side, in pixels. In motion it varies, to use the time
+	// there is for a frame on this machine without running over it.
+	restDetail      = 1400.0
+	minMotionDetail = 360.0
+	maxMotionDetail = 900.0
+)
+
 func (s *Scene) Run() {
+	detail := 640.0
+	var first time.Time // when the current motion began
+	frames := 0
 	for range s.wake {
+		next, last := time.Now(), time.Now().Add(-frameTime)
 		for {
-			frame := time.Now()
+			now := time.Now()
 			s.mu.Lock()
-			moving := s.pose.Move != nil
-			if moving {
-				t := min(float64(time.Since(s.started))/float64(max(s.duration, 1)), 1)
-				s.pose.Progress = t * t * (3 - 2*t)
-			}
+			moving := s.step(now, now.Sub(last))
 			pose, size, hidden := s.pose, s.size, s.hidden
+			resting := now.Sub(s.moved) > restDelay
+			if resting && frames > 0 {
+				s.rate = fmt.Sprintf("%.0f frames a second at %.0f pixels", float64(frames)/s.moved.Sub(first).Seconds(), detail)
+				frames = 0
+			}
 			s.mu.Unlock()
+			last = now
+
+			limit := detail
+			if resting {
+				limit = restDetail
+			}
 			if !hidden {
-				s.draw(&pose, size)
+				s.draw(&pose, size, limit)
 			}
 			if !moving {
+				if !resting { // another turn may follow at once, so sharpen later
+					time.AfterFunc(restDelay, func() { s.update(func() {}) })
+				} else {
+					time.Sleep(15 * time.Millisecond) // gather changes that come together
+				}
 				break
 			}
-			time.Sleep(time.Until(frame.Add(time.Second / 30)))
+			if frames == 0 {
+				first = now
+			}
+			frames++
+			switch took := time.Since(now); {
+			case took > frameTime*85/100:
+				detail = max(detail*0.93, minMotionDetail)
+			case took < frameTime*60/100:
+				detail = min(detail*1.02, maxMotionDetail)
+			}
+			if next = next.Add(frameTime); time.Now().After(next) {
+				next = time.Now() // late, so don't rush the next ones to catch up
+			}
+			time.Sleep(time.Until(next))
 		}
-		time.Sleep(15 * time.Millisecond) // gather changes that come together
 	}
 }
 
-func (s *Scene) draw(p *Pose, size Size) {
+// deflate compresses an image as zlib, with a share of it for each core. Each
+// share ends on a byte boundary, so together they are one valid stream.
+func deflate(pix []byte) []byte {
+	n := runtime.NumCPU()
+	parts := make([]bytes.Buffer, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			w, _ := flate.NewWriter(&parts[i], flate.BestSpeed)
+			w.Write(pix[len(pix)*i/n : len(pix)*(i+1)/n])
+			if i < n-1 {
+				w.Flush()
+			} else {
+				w.Close()
+			}
+		})
+	}
+	out := []byte{0x78, 0x01}
+	sum := adler32.Checksum(pix)
+	wg.Wait()
+	for i := range parts {
+		out = append(out, parts[i].Bytes()...)
+	}
+	return binary.BigEndian.AppendUint32(out, sum)
+}
+
+// draw shows p, with the image's shorter side at most limit pixels.
+func (s *Scene) draw(p *Pose, size Size, limit float64) {
 	cols, rows := size.viewport()
 	w, h := cols*size.CellW, rows*size.CellH
-	// Full detail at rest, and fewer pixels in motion, to keep frames flowing.
-	limit := 1400.0
-	if p.Move != nil {
-		limit = 640
-	}
 	if m := float64(min(w, h)); m > limit {
 		w, h = int(float64(w)*limit/m), int(float64(h)*limit/m)
 	}
 	pix := p.Render(w, h)
 
-	var z bytes.Buffer
-	zw, _ := zlib.NewWriterLevel(&z, zlib.BestSpeed)
-	zw.Write(pix)
-	zw.Close()
-	data := base64.StdEncoding.EncodeToString(z.Bytes())
+	data := base64.StdEncoding.EncodeToString(deflate(pix))
 
 	var out bytes.Buffer
 	out.WriteString("\x1b[?2026h\x1b[H") // show the whole frame at once

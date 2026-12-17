@@ -141,13 +141,16 @@ the background, so that red text is readable on the red face.
    with Menlo (or Go Mono), with smaller copies for smooth shrinking.
 3. **Draw the cube.** A software renderer finds where each pixel's ray meets each
    square's plane, which gives exact perspective. It splits the image across the
-   CPU's cores and takes a few milliseconds a frame.
-4. **Show it.** The frame is compressed and sent with the Kitty graphics
-   protocol. Each frame is a new image that replaces the last one inside a
+   CPU's cores.
+4. **Show it.** The frame is compressed, also on every core, and sent with the
+   Kitty graphics protocol. Each frame is a new image that replaces the last one inside a
    synchronized update, so it doesn't flicker.
 
-Frames are drawn only when something changes. Turns run at up to 30 frames a
-second and at a lower resolution, with full detail once the cube stops.
+Frames are drawn only when something changes. Motion runs at 60 frames a second.
+To keep to that, its resolution goes up or down with how long frames are taking,
+and the cube is drawn in full detail once it has been still for a moment. `./cube
+fps` says how the last motion went. The mouse reports whole characters, so the
+view glides after it rather than jumping.
 
 Clicks use the same geometry: the ray through the mouse finds the sticker.
 
@@ -173,6 +176,7 @@ line is removed, so any edits you made in the meantime stay.
 ## Development
 
     go test ./...
+    go test -run xxx -bench Frame .                   # time the parts of a frame
     REXCUBE_PNG=/some/dir go test -run TestRender .   # save sample 3D frames
 
 To try changes without touching your own Rex, run a second server with

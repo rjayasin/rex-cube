@@ -28,6 +28,7 @@ const usage = `usage: cube [command]
   solve           undo every move
   view            switch the 3D view between the side panel and the whole tab
   square          make the panes square again
+  fps             say how smoothly the last motion was drawn
   stop [-f]       close the cube and restore Rex (-f: even if programs are running)
 `
 
@@ -48,7 +49,7 @@ func main() {
 		err = send(strings.Join(rest, " "))
 	case "move":
 		err = send("move " + strings.Join(rest, " "))
-	case "undo", "scramble", "solve", "view", "square", "state":
+	case "undo", "scramble", "solve", "view", "square", "fps", "state":
 		err = send(cmd)
 	case "stop":
 		err = stop(len(rest) > 0 && rest[0] == "-f")
@@ -373,6 +374,10 @@ func (p *Panel) command(cmd, arg string) (string, error) {
 		return "", b.ToggleView()
 	case "square":
 		b.jobs <- func() { b.Square() }
+	case "fps":
+		p.scene.mu.Lock()
+		defer p.scene.mu.Unlock()
+		return p.scene.rate, nil
 	case "state": // for tests: the front face once every move so far is done
 		done := make(chan string)
 		b.jobs <- func() {

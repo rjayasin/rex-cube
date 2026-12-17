@@ -85,7 +85,7 @@ func (p *Panel) key(c byte) {
 	case '=':
 		p.do("solve", "")
 	case '0':
-		p.scene.update(func() { p.scene.pose.Camera = defaultCamera })
+		p.scene.ResetView()
 	case 'o':
 		p.scene.update(func() { p.scene.pose.Upright = !p.scene.pose.Upright })
 	case 'q', 3:
