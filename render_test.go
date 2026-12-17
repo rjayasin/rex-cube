@@ -9,7 +9,7 @@ import (
 )
 
 func testPose(t testing.TB) *Pose {
-	g, err := NewGlyphs()
+	g, err := NewGlyphs(8, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,8 @@ func testPose(t testing.TB) *Pose {
 		for n := range 16 {
 			screen += fmt.Sprintf("\x1b[38;5;%dmcolor %d\x1b[0m the quick brown 日本 fox\r\n", n, n)
 		}
-		p.Textures[id] = g.Draw(parseScreen(screen+"\x1b[1m$\x1b[0m ", 44, 22, &themes[id/9]), 44, 22)
+		th := &themes[id/9]
+		p.Textures[id] = newTexture(g.Draw(parseScreen(screen+"\x1b[1m$\x1b[0m ", 44, 22, 0, th), 44, 22, Cursor{}, th))
 	}
 	return p
 }
@@ -74,12 +75,61 @@ func TestRender(t *testing.T) {
 
 func TestParseScreen(t *testing.T) {
 	th := &themes[0]
-	c := parseScreen("old\r\na\x1b[1;38;5;1mb\x1b[0m\x1b[48;2;1;2;3m日x\r\n", 5, 2, th)
+	c := parseScreen("old\r\na\x1b[1;38;5;1mb\x1b[0m\x1b[48;2;1;2;3m日x\r\n", 5, 2, 0, th)
 	if c[0].r != 'a' || c[1].r != 'b' || !c[1].bold || c[1].fg != th.Palette[1] {
 		t.Errorf("colors: %+v", c[:2])
 	}
 	if c[2].r != '日' || c[2].bg != (RGB{1, 2, 3}) || c[4].r != 'x' {
 		t.Errorf("wide characters: %+v", c[2:5])
+	}
+}
+
+func TestParseErase(t *testing.T) {
+	th := &themes[0]
+	// How Rex writes the rest of a colored line: erase it, then skip it.
+	c := parseScreen("ab\x1b[48;2;9;9;9m\x1b[3X\x1b[2Cz\x1b[0m\r\nlast", 5, 2, 0, th)
+	if c[1].bg != th.Bg || c[2].bg != (RGB{9, 9, 9}) || c[3].bg != (RGB{9, 9, 9}) || c[4].r != 'z' {
+		t.Errorf("%+v", c[:5])
+	}
+	if c := parseScreen("1\r\n2\r\n3\r\n4", 1, 2, 1, th); c[0].r != '2' || c[1].r != '3' {
+		t.Errorf("scrolled back by 1: %c %c", c[0].r, c[1].r)
+	}
+	if c := parseScreen("1\r\n2\r\n3", 1, 2, 99, th); c[0].r != '1' || c[1].r != '2' {
+		t.Errorf("scrolled back too far: %c %c", c[0].r, c[1].r)
+	}
+}
+
+func TestTurned(t *testing.T) {
+	// Two pixels side by side, A then B, in an image that fits them exactly.
+	l := &level{w: 2, h: 1, pix: []uint8{1, 1, 1, 2, 2, 2}}
+	for turns, want := range map[int][2]uint8{0: {1, 2}, 1: {1, 2}, 2: {2, 1}, 3: {2, 1}} {
+		w, h := 2, 1
+		if turns%2 == 1 {
+			w, h = 1, 2 // clockwise, so A is on top; counterclockwise, B is
+		}
+		if p := l.turned(w, h, turns, RGB{}).pix; p[0] != want[0] || p[3] != want[1] {
+			t.Errorf("%d turns: %v, want %v", turns, p, want)
+		}
+	}
+}
+
+// TestStandPicture draws a screen as a rotated pane shows it. See savePNG.
+func TestStandPicture(t *testing.T) {
+	th := &themes[3]
+	screen := "\x1b[48;5;0m me@host \x1b[38;5;0;48;5;4m\ue0b0 ~/src/cube \ue0a0 main \x1b[0;38;5;4m\ue0b0\x1b[0m\r\n$ ls 日本 ✔\r\n╭────┬───╮\r\n│ ab │ █▌│\r\n╰────┴───╯ ▁▂▃▄▅▆▇█ ░▒▓ ▙▟\r\n$ vi"
+	g, err := NewGlyphs(874/48, 816/23)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := g.Draw(parseScreen(screen, 48, 23, 0, th), 48, 23, Cursor{4, 5, true, true}, th)
+	for turns := range 4 {
+		p := l.turned(816, 874, turns, th.Bg).pix
+		rgba := make([]uint8, 816*874*4)
+		for i := range 816 * 874 {
+			copy(rgba[i*4:], p[i*3:i*3+3])
+			rgba[i*4+3] = 255
+		}
+		savePNG(t, fmt.Sprint("stand", turns), rgba, 816, 874)
 	}
 }
 

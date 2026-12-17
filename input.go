@@ -94,7 +94,12 @@ func (p *Panel) key(c byte) {
 	case '0':
 		p.scene.ResetView()
 	case 'o':
-		p.scene.update(func() { p.scene.pose.Upright = !p.scene.pose.Upright })
+		upright := false
+		p.scene.update(func() {
+			p.scene.pose.Upright = !p.scene.pose.Upright
+			upright = p.scene.pose.Upright
+		})
+		p.board.SetUpright(upright)
 	case 'i':
 		p.scene.Say(p.scene.Rate())
 	case 'q', 3:
@@ -141,7 +146,7 @@ func (p *Panel) mouse(button, x, y int, press bool) {
 			return
 		}
 		if id, s := p.scene.Pick(x, y); id >= 0 && s.Normal == axisF {
-			p.board.jobs <- func() { p.board.focus(p.board.block(id)) }
+			p.board.FocusSticker(id)
 		}
 	}
 }

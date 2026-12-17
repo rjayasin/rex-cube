@@ -80,6 +80,20 @@ func (c *Cube) Front() (ids [9]int) {
 	return ids
 }
 
+// FrontTurns returns how many quarter turns clockwise a sticker on the front face
+// is from the right way up.
+func (c *Cube) FrontTurns(id int) int {
+	switch c[id].Up {
+	case axisR:
+		return 1
+	case axisU.Neg():
+		return 2
+	case axisR.Neg():
+		return 3
+	}
+	return 0
+}
+
 // Solved reports whether every face is one color, however the cube is held.
 func (c *Cube) Solved() bool {
 	color := map[Vec]int{}

@@ -239,6 +239,27 @@ func deflate(pix []byte) []byte {
 	return binary.BigEndian.AppendUint32(out, sum)
 }
 
+// putImage writes an image of w by h pixels, RGB or RGBA, that fills cols by rows
+// cells from the top left, with the Kitty graphics protocol. It replaces the image
+// whose ID is last, and returns its own.
+func putImage(out *bytes.Buffer, pix []byte, w, h, cols, rows, last int) int {
+	data := base64.StdEncoding.EncodeToString(deflate(pix))
+	next := 3 - last
+	head := fmt.Sprintf("a=T,f=%d,o=z,s=%d,v=%d,i=%d,p=1,c=%d,r=%d,C=1,q=2,", len(pix)/(w*h)*8, w, h, next, cols, rows)
+	out.WriteString("\x1b[H")
+	for data != "" {
+		n := min(4096, len(data))
+		more := 0
+		if n < len(data) {
+			more = 1
+		}
+		fmt.Fprintf(out, "\x1b_G%sm=%d;%s\x1b\\", head, more, data[:n])
+		data, head = data[n:], "q=2,"
+	}
+	fmt.Fprintf(out, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", last)
+	return next
+}
+
 // draw shows p, with the image's shorter side at most limit pixels.
 func (s *Scene) draw(p *Pose, size Size, limit float64) {
 	cols, rows := size.viewport()
@@ -248,29 +269,15 @@ func (s *Scene) draw(p *Pose, size Size, limit float64) {
 	}
 	pix := p.Render(w, h)
 
-	data := base64.StdEncoding.EncodeToString(deflate(pix))
-
 	var out bytes.Buffer
-	out.WriteString("\x1b[?2026h\x1b[H") // show the whole frame at once
+	out.WriteString("\x1b[?2026h") // show the whole frame at once
 	if size != s.drawn {
 		// The text below the cube moves with the panel's bottom edge, and the cube's
 		// background is transparent, so erase what was drawn at the old size.
 		out.WriteString("\x1b[0m\x1b[2J")
 		s.drawn = size
 	}
-	next := 3 - s.image
-	head := fmt.Sprintf("a=T,f=32,o=z,s=%d,v=%d,i=%d,p=1,c=%d,r=%d,C=1,q=2,", w, h, next, cols, rows)
-	for data != "" {
-		n := min(4096, len(data))
-		more := 0
-		if n < len(data) {
-			more = 1
-		}
-		fmt.Fprintf(&out, "\x1b_G%sm=%d;%s\x1b\\", head, more, data[:n])
-		data, head = data[n:], "q=2,"
-	}
-	fmt.Fprintf(&out, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", s.image)
-	s.image = next
+	s.image = putImage(&out, pix, w, h, cols, rows, s.image)
 	s.drawText(&out, size)
 	out.WriteString("\x1b[?2026l")
 	os.Stdout.Write(out.Bytes())
@@ -315,6 +322,10 @@ func terminalSize() Size {
 	if err != nil || ws.Col == 0 {
 		return Size{80, 24, 8, 16}
 	}
+	return sizeOf(ws)
+}
+
+func sizeOf(ws *unix.Winsize) Size {
 	s := Size{Columns: int(ws.Col), Rows: int(ws.Row), CellW: 8, CellH: 16}
 	if ws.Xpixel > 0 && ws.Ypixel > 0 {
 		s.CellW, s.CellH = int(ws.Xpixel/ws.Col), int(ws.Ypixel/ws.Row)
@@ -327,7 +338,8 @@ const tailBytes = 128 << 10
 // Feed keeps the stickers' textures showing what their terminals show. Those in
 // view are read several times a second and the rest every few seconds.
 func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
-	glyphs, err := NewGlyphs()
+	// Text is drawn larger than it usually appears on the cube, and scaled down.
+	glyphs, err := NewGlyphs(8, 16)
 	if err != nil {
 		s.Say("can't draw text on the cube: " + err.Error())
 		return
@@ -345,7 +357,7 @@ func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
 			if block == "" || now.Before(due[id]) {
 				continue
 			}
-			text, size, err := readScreen(rex, block)
+			text, size, err := readScreen(rex, block, args{})
 			// A long scrollback is slower to read, so read it less often.
 			cost := time.Since(now)
 			due[id] = now.Add(max(250*time.Millisecond, cost*25))
@@ -358,7 +370,8 @@ func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
 			}
 			seen[id] = key
 			size.Columns, size.Rows = min(size.Columns, 200), min(size.Rows, 100)
-			tex := glyphs.Draw(parseScreen(text, size.Columns, size.Rows, &themes[id/9]), size.Columns, size.Rows)
+			th := &themes[id/9]
+			tex := newTexture(glyphs.Draw(parseScreen(text, size.Columns, size.Rows, 0, th), size.Columns, size.Rows, Cursor{}, th))
 			s.update(func() { s.pose.Textures[id] = tex })
 		}
 		time.Sleep(60 * time.Millisecond)
@@ -367,7 +380,9 @@ func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
 
 // readScreen returns the end of a terminal's contents. This server can only
 // format the whole scrollback, so a long one is read from its tail.
-func readScreen(rex *Rex, block string) (string, Size, error) {
+//
+// extra holds more options of the format method.
+func readScreen(rex *Rex, block string, extra args) (string, Size, error) {
 	size, err := rex.Size(block)
 	if err != nil {
 		return "", size, err
@@ -377,7 +392,8 @@ func readScreen(rex *Rex, block string) (string, Size, error) {
 		ID      int
 		Total   int
 	}
-	err = rex.Term(block, "format", args{"format": "vt", "max_bytes": tailBytes}, &r)
+	extra["format"], extra["max_bytes"] = "vt", tailBytes
+	err = rex.Term(block, "format", extra, &r)
 	if err != nil || r.ID == 0 {
 		return r.Content, size, err
 	}

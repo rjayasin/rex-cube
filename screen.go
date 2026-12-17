@@ -4,23 +4,19 @@ import (
 	"image"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/gomonobold"
 	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/text/width"
-)
-
-// Cell sizes on a sticker's texture, in pixels. Text is drawn larger than it
-// usually appears on the cube, and scaled down smoothly.
-const (
-	cellW = 8
-	cellH = 16
 )
 
 type style struct {
@@ -34,23 +30,33 @@ type cell struct {
 	style
 }
 
-// parseScreen reads the last rows lines of a terminal's "vt" format, which is
-// plain lines of text with color sequences (SGR) and nothing else.
-func parseScreen(text string, cols, rows int, th *Theme) []cell {
+// parseScreen reads the last rows lines of a terminal's "vt" format, or those
+// back lines before them. The format is lines of text with color sequences (SGR),
+// and sequences to erase and to skip cells.
+func parseScreen(text string, cols, rows, back int, th *Theme) []cell {
 	base := style{fg: th.Fg, bg: th.Bg}
 	cells := make([]cell, cols*rows)
 	for i := range cells {
 		cells[i] = cell{' ', base}
 	}
 	lines := strings.Split(text, "\r\n")
-	if len(lines) > rows {
-		lines = lines[len(lines)-rows:]
-	}
+	lines = lines[:max(len(lines)-back, min(rows, len(lines)))]
+	lines = lines[max(len(lines)-rows, 0):]
 	s := base
 	for y, line := range lines {
 		for x := 0; line != ""; {
 			if line[0] == 0x1b {
-				line = escape(line, &s, base, th)
+				if n, final, rest := csiNumber(line); final == 'X' { // erase n cells
+					for i := x; i < min(x+n, cols); i++ {
+						cells[y*cols+i] = cell{' ', s}
+					}
+					line = rest
+				} else if final == 'C' { // skip n cells
+					x += n
+					line = rest
+				} else {
+					line = escape(line, &s, base, th)
+				}
 				continue
 			}
 			r, n := utf8.DecodeRuneInString(line)
@@ -67,6 +73,19 @@ func parseScreen(text string, cols, rows int, th *Theme) []cell {
 		}
 	}
 	return cells
+}
+
+// csiNumber splits off a control sequence with at most one number, such as
+// ESC [ 80 X. Its final byte is 0 if line starts with anything else.
+func csiNumber(line string) (n int, final byte, rest string) {
+	i := 2
+	for ; i < len(line) && line[i] >= '0' && line[i] <= '9'; i++ {
+		n = n*10 + int(line[i]-'0')
+	}
+	if i >= len(line) || line[1] != '[' || n > 10000 {
+		return 0, 0, ""
+	}
+	return max(n, 1), line[i], line[i+1:]
 }
 
 // escape consumes the escape sequence at the start of line, and applies it to s
@@ -240,41 +259,72 @@ func (l *level) sample(u, v float64) (c [3]float64) {
 	return c
 }
 
-// Glyphs draws characters. It isn't safe for concurrent use.
+// Glyphs draws characters in cells of one size. It isn't safe for concurrent use.
 type Glyphs struct {
-	faces    [2]font.Face // regular and bold
+	w, h     int
+	fonts    []*opentype.Font // regular, bold, then others for missing characters
+	faces    []font.Face
 	baseline int
 	cache    map[cell]*image.Alpha
 }
 
-func NewGlyphs() (*Glyphs, error) {
-	g := &Glyphs{cache: map[cell]*image.Alpha{}}
-	fonts := [2]*opentype.Font{}
-	// Menlo covers far more of what terminals draw than the built-in Go Mono.
+// loadFonts finds the fonts to draw with. Menlo covers most of what terminals
+// draw, and Go Mono is built in for when there is no Menlo. The rest fill in prompt
+// symbols and other scripts.
+var loadFonts = sync.OnceValues(func() ([]*opentype.Font, error) {
+	var fonts []*opentype.Font
 	if b, err := os.ReadFile("/System/Library/Fonts/Menlo.ttc"); err == nil {
 		if c, err := opentype.ParseCollection(b); err == nil && c.NumFonts() > 1 {
-			fonts[0], _ = c.Font(0)
-			fonts[1], _ = c.Font(1)
+			regular, err0 := c.Font(0)
+			bold, err1 := c.Font(1)
+			if err0 == nil && err1 == nil {
+				fonts = []*opentype.Font{regular, bold}
+			}
 		}
 	}
-	if fonts[0] == nil || fonts[1] == nil {
-		for i, ttf := range [][]byte{gomono.TTF, gomonobold.TTF} {
+	if fonts == nil {
+		for _, ttf := range [][]byte{gomono.TTF, gomonobold.TTF} {
 			f, err := opentype.Parse(ttf)
 			if err != nil {
 				return nil, err
 			}
-			fonts[i] = f
+			fonts = append(fonts, f)
 		}
 	}
-	for i, f := range fonts {
-		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: cellW / 0.602, DPI: 72, Hinting: font.HintingNone})
+	var extra []string
+	for _, pattern := range []string{"*Nerd*Regular*.ttf", "*Powerline*.ttf", "*Powerline*.otf"} {
+		m, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), "Library/Fonts", pattern))
+		extra = append(extra, m[:min(1, len(m))]...)
+	}
+	extra = append(extra, "/System/Library/Fonts/Apple Symbols.ttf", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+	for _, path := range extra {
+		if b, err := os.ReadFile(path); err == nil {
+			if f, err := opentype.Parse(b); err == nil {
+				fonts = append(fonts, f)
+			}
+		}
+	}
+	return fonts, nil
+})
+
+func NewGlyphs(w, h int) (*Glyphs, error) {
+	fonts, err := loadFonts()
+	if err != nil {
+		return nil, err
+	}
+	g := &Glyphs{w: w, h: h, fonts: fonts, cache: map[cell]*image.Alpha{}}
+	for _, f := range fonts {
+		// A character of Menlo is 0.602 as wide as its size. Short cells need smaller
+		// text than their width allows.
+		size := min(float64(w)/0.602, float64(h)/1.12)
+		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone})
 		if err != nil {
 			return nil, err
 		}
-		g.faces[i] = face
+		g.faces = append(g.faces, face)
 	}
 	m := g.faces[0].Metrics()
-	g.baseline = (cellH-(m.Ascent+m.Descent).Ceil())/2 + m.Ascent.Round()
+	g.baseline = (h-(m.Ascent+m.Descent).Ceil())/2 + m.Ascent.Round()
 	return g, nil
 }
 
@@ -283,38 +333,109 @@ func (g *Glyphs) mask(r rune, bold bool) *image.Alpha {
 	if m, ok := g.cache[key]; ok {
 		return m
 	}
-	m := image.NewAlpha(image.Rect(0, 0, cellW*runeWidth(r), cellH))
+	m := image.NewAlpha(image.Rect(0, 0, g.w*runeWidth(r), g.h))
 	g.cache[key] = m
-	if r == 0xe0b0 || r == 0xe0b2 { // the solid arrows of powerline prompts
-		for y := range cellH {
-			n := int(cellW * (1 - math.Abs(float64(y)+0.5-cellH/2)/(cellH/2)))
-			for x := range n {
-				if r == 0xe0b2 {
-					x = cellW - 1 - x
-				}
-				m.Pix[y*m.Stride+x] = 255
-			}
+	if drawShape(m, r) {
+		return m
+	}
+	var buf sfnt.Buffer
+	for i, f := range g.fonts {
+		if bold && i == 0 {
+			i, f = 1, g.fonts[1]
 		}
-		return m
+		if n, err := f.GlyphIndex(&buf, r); err == nil && n != 0 {
+			d := font.Drawer{Dst: m, Src: image.Opaque, Face: g.faces[i], Dot: fixed.P(0, g.baseline)}
+			if i > 1 { // center it, because its width is another font's
+				d.Dot.X = max(0, (fixed.I(m.Rect.Dx())-d.MeasureString(string(r)))/2)
+			}
+			d.DrawString(string(r))
+			break
+		}
 	}
-	face := g.faces[0]
-	if bold {
-		face = g.faces[1]
-	}
-	if _, ok := face.GlyphAdvance(r); !ok {
-		return m
-	}
-	d := font.Drawer{Dst: m, Src: image.Opaque, Face: face, Dot: fixed.P(0, g.baseline)}
-	d.DrawString(string(r))
 	return m
 }
 
-// Draw renders a terminal's screen as a sticker.
-func (g *Glyphs) Draw(cells []cell, cols, rows int) *Texture {
-	l := &level{w: cols * cellW, h: rows * cellH}
+// lines maps line-drawing characters to the arms that meet in the middle of the
+// cell: 1 up, 2 right, 4 down, 8 left.
+var lines = map[rune]int{
+	'─': 10, '━': 10, '│': 5, '┃': 5, '┌': 6, '┐': 12, '└': 3, '┘': 9,
+	'├': 7, '┤': 13, '┬': 14, '┴': 11, '┼': 15, '╭': 6, '╮': 12, '╰': 3, '╯': 9,
+	'┏': 6, '┓': 12, '┗': 3, '┛': 9, '┣': 7, '┫': 13, '┳': 14, '┻': 11, '╋': 15,
+	'═': 10, '║': 5, '╔': 6, '╗': 12, '╚': 3, '╝': 9,
+	'╴': 8, '╵': 1, '╶': 2, '╷': 4,
+}
+
+// drawShape draws the characters that have to fill their cell exactly to join up
+// with their neighbors, which a font's versions wouldn't at every size.
+func drawShape(m *image.Alpha, r rune) bool {
+	w, h := m.Rect.Dx(), m.Rect.Dy()
+	fill := func(x0, y0, x1, y1 int, a uint8) {
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				m.Pix[y*m.Stride+x] = a
+			}
+		}
+	}
+	if arms, ok := lines[r]; ok {
+		t := max(1, w/8)
+		x, y := (w-t)/2, (h-t)/2
+		for i, box := range [4][4]int{{x, 0, x + t, y + t}, {x, y, w, y + t}, {x, y, x + t, h}, {0, y, x + t, y + t}} {
+			if arms>>i&1 == 1 {
+				fill(box[0], box[1], box[2], box[3], 255)
+			}
+		}
+		return true
+	}
+	switch {
+	case r == '▀':
+		fill(0, 0, w, h/2, 255)
+	case r >= '▁' && r <= '█': // lower eighths
+		fill(0, h-h*int(r-'▁'+1)/8, w, h, 255)
+	case r >= '▉' && r <= '▏': // left eighths
+		fill(0, 0, max(1, w*int('▏'-r+1)/8), h, 255)
+	case r == '▐':
+		fill(w/2, 0, w, h, 255)
+	case r >= '░' && r <= '▓':
+		fill(0, 0, w, h, uint8(64*(r-'░'+1)))
+	case r >= '▖' && r <= '▟': // quadrants: 1 top left, 2 top right, 4 bottom left, 8 bottom right
+		q := [...]int{4, 8, 1, 13, 9, 7, 11, 2, 6, 14}[r-'▖']
+		for i, box := range [4][4]int{{0, 0, w / 2, h / 2}, {w / 2, 0, w, h / 2}, {0, h / 2, w / 2, h}, {w / 2, h / 2, w, h}} {
+			if q>>i&1 == 1 {
+				fill(box[0], box[1], box[2], box[3], 255)
+			}
+		}
+	case r == 0xe0b0 || r == 0xe0b2: // the solid arrows of powerline prompts
+		for y := range h {
+			n := int(float64(w)*(1-math.Abs(float64(y)+0.5-float64(h)/2)/(float64(h)/2)) + 0.5)
+			if r == 0xe0b0 {
+				fill(0, y, n, y+1, 255)
+			} else {
+				fill(w-n, y, w, y+1, 255)
+			}
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// Cursor is where a terminal's cursor is, and whether the terminal has the focus.
+type Cursor struct {
+	Col, Row int
+	Shown    bool
+	Focused  bool
+}
+
+// Draw renders a terminal's screen.
+func (g *Glyphs) Draw(cells []cell, cols, rows int, cur Cursor, th *Theme) *level {
+	l := &level{w: cols * g.w, h: rows * g.h}
 	l.pix = make([]uint8, l.w*l.h*3)
+	at := -1
+	if cur.Shown && cur.Col < cols && cur.Row < rows {
+		at = cur.Row*cols + cur.Col
+	}
 	for i, c := range cells {
-		x0, y0 := i%cols*cellW, i/cols*cellH
+		x0, y0 := i%cols*g.w, i/cols*g.h
 		fg, bg := c.fg, c.bg
 		if c.inverse {
 			fg, bg = bg, fg
@@ -322,27 +443,65 @@ func (g *Glyphs) Draw(cells []cell, cols, rows int) *Texture {
 		if c.dim {
 			fg = mix(fg, bg, 0.4)
 		}
+		if i == at && cur.Focused {
+			fg, bg = th.Bg, th.Fg
+		}
 		// A wide character's second half keeps the background it already has.
 		if !(i%cols > 0 && runeWidth(cells[i-1].r) == 2) {
-			l.fill(x0, y0, x0+cellW*runeWidth(c.r), y0+cellH, bg)
+			l.fill(x0, y0, x0+g.w*runeWidth(c.r), y0+g.h, bg)
 		}
 		if c.underline {
-			l.fill(x0, y0+cellH-2, x0+cellW, y0+cellH-1, fg)
+			l.fill(x0, y0+g.h-g.h/8, x0+g.w, y0+g.h-g.h/8+max(1, g.h/16), fg)
 		}
-		if c.r == ' ' || c.concealed {
-			continue
-		}
-		m := g.mask(c.r, c.bold)
-		for y := range m.Rect.Dy() {
-			for x := range min(m.Rect.Dx(), l.w-x0) {
-				if a := int(m.Pix[y*m.Stride+x]); a > 0 {
-					p := l.pix[((y0+y)*l.w+x0+x)*3:]
-					for k := range 3 {
-						p[k] = uint8((int(p[k])*(255-a) + int(fg[k])*a) / 255)
+		if c.r != ' ' && !c.concealed {
+			m := g.mask(c.r, c.bold)
+			for y := range m.Rect.Dy() {
+				for x := range min(m.Rect.Dx(), l.w-x0) {
+					if a := int(m.Pix[y*m.Stride+x]); a > 0 {
+						p := l.pix[((y0+y)*l.w+x0+x)*3:]
+						for k := range 3 {
+							p[k] = uint8((int(p[k])*(255-a) + int(fg[k])*a) / 255)
+						}
 					}
 				}
 			}
 		}
 	}
-	return newTexture(l)
+	if at >= 0 && !cur.Focused { // an outline, as terminals draw it
+		x, y, t := cur.Col*g.w, cur.Row*g.h, max(1, g.w/8)
+		l.fill(x, y, x+g.w, y+t, th.Fg)
+		l.fill(x, y+g.h-t, x+g.w, y+g.h, th.Fg)
+		l.fill(x, y, x+t, y+g.h, th.Fg)
+		l.fill(x+g.w-t, y, x+g.w, y+g.h, th.Fg)
+	}
+	return l
+}
+
+// unturn converts a point in a w by h image that shows something turned clockwise
+// by quarter turns into the point of the original that is there.
+func unturn(x, y, w, h, turns int) (int, int) {
+	switch turns {
+	case 1:
+		return y, w - 1 - x
+	case 2:
+		return w - 1 - x, h - 1 - y
+	case 3:
+		return h - 1 - y, x
+	}
+	return x, y
+}
+
+// turned returns an image of w by h pixels that shows l turned clockwise, on bg.
+func (l *level) turned(w, h, turns int, bg RGB) *level {
+	out := &level{w: w, h: h, pix: make([]uint8, w*h*3)}
+	for y := range h {
+		for x := range w {
+			c := bg[:]
+			if u, v := unturn(x, y, w, h, turns); u < l.w && v < l.h {
+				c = l.pix[(v*l.w+u)*3:][:3]
+			}
+			copy(out.pix[(y*w+x)*3:], c)
+		}
+	}
+	return out
 }

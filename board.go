@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -26,6 +27,10 @@ type Board struct {
 	speed float64 // seconds per quarter turn
 	jobs  chan func()
 
+	stands  *Stands
+	shown   [9]square // what is in the panes, in reading order
+	upright bool      // show every sticker the right way up, whatever its turn
+
 	cube    Cube
 	history []Move
 	split   Split
@@ -34,6 +39,13 @@ type Board struct {
 	mu      sync.Mutex // guards state.Blocks, which Feed reads
 	running sync.Mutex // held while a job runs
 	closing atomic.Bool
+}
+
+// square is a pane of the grid.
+type square struct {
+	id    int    // the sticker it shows
+	turns int    // how far it is turned: 0, or quarter turns clockwise
+	block string // the sticker's terminal, or a stand-in if it is turned
 }
 
 func (b *Board) block(id int) string {
@@ -83,6 +95,15 @@ func (b *Board) Start(panel Size) {
 			b.focus(b.state.Panel) // where moves are typed
 		}
 	}
+	for range 18 { // enough for the panes that arrive and those that leave
+		if b.closing.Load() {
+			return
+		}
+		if err := b.makeStand(); err != nil {
+			b.view.Say("couldn't start a stand-in pane: " + err.Error())
+			break
+		}
+	}
 	// Rex sizes the panes once it has drawn them. Pane borders and headers make
 	// the first estimate slightly off.
 	time.Sleep(400 * time.Millisecond)
@@ -97,7 +118,7 @@ func (b *Board) spawn(id int, size Size) error {
 	}
 	err := b.rex.Call("session.new_block", args{
 		"flavor":  shellFlavor,
-		"label":   fmt.Sprintf("%c%d", faceNames[id/9], id%9+1),
+		"label":   stickerName(id),
 		"options": args{"cwd": b.cwd},
 	}, &r)
 	if err != nil {
@@ -107,7 +128,7 @@ func (b *Board) spawn(id int, size Size) error {
 	b.state.Blocks[id] = r.BlockID
 	b.state.Save()
 	b.mu.Unlock()
-	b.resize(r.BlockID, size)
+	fit(b.rex, r.BlockID, size)
 	// Creating a block makes this program its owner, whose size it keeps. Give that
 	// up, so that the app can size it once it shows it.
 	b.rex.Call("session.disown_block", args{"block_ids": []string{r.BlockID}}, nil)
@@ -115,24 +136,50 @@ func (b *Board) spawn(id int, size Size) error {
 	return nil
 }
 
+func (b *Board) makeStand() error {
+	return b.stands.Make(b.tile(), func(block string) {
+		b.mu.Lock()
+		b.state.Stands = append(b.state.Stands, block)
+		b.state.Save()
+		b.mu.Unlock()
+	})
+}
+
+// tile is the size of a pane.
+func (b *Board) tile() Size {
+	s, _ := b.rex.Size(b.shown[4].block)
+	return s
+}
+
+func stickerName(id int) string { return fmt.Sprintf("%c%d", faceNames[id/9], id%9+1) }
+
 // paint colors a sticker's terminal. The app replaces any theme set through the
 // API with its own, so this sends the standard color sequences to the terminal,
 // which win over a theme and leave the shell alone.
 func (b *Board) paint(id int) {
+	path, err := ttyOf(b.rex, b.block(id))
+	if err != nil {
+		return
+	}
+	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		f.WriteString(themes[id/9].osc())
+		f.Close()
+	}
+}
+
+// ttyOf returns the path of a terminal's tty, once its program has started.
+func ttyOf(rex *Rex, block string) (string, error) {
 	for range 40 {
 		var p struct{ Child *struct{ Pid int } }
-		if b.rex.Term(b.block(id), "process", args{}, &p) == nil && p.Child != nil {
+		if rex.Term(block, "process", args{}, &p) == nil && p.Child != nil {
 			out, err := exec.Command("ps", "-o", "tty=", "-p", fmt.Sprint(p.Child.Pid)).Output()
 			if tty := strings.TrimSpace(string(out)); err == nil && strings.HasPrefix(tty, "tty") {
-				if f, err := os.OpenFile("/dev/"+tty, os.O_WRONLY, 0); err == nil {
-					f.WriteString(themes[id/9].osc())
-					f.Close()
-					return
-				}
+				return "/dev/" + tty, nil
 			}
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+	return "", errors.New("can't find the terminal's tty")
 }
 
 func (b *Board) place(block, beside, direction, side string, ratio float64) error {
@@ -150,22 +197,68 @@ func (b *Board) focus(block string) {
 	b.rex.Call("session.focus_block", args{"block_id": block}, nil)
 }
 
-// resize asks for a size. It takes effect unless the app has shown the block
-// already, because from then on the app sizes it.
-func (b *Board) resize(block string, s Size) {
+// fit asks for a terminal size. It takes effect while this program owns the block,
+// or no one does. The app owns the blocks that it has shown.
+func fit(rex *Rex, block string, s Size) {
 	if s.Columns > 0 && s.Rows > 0 {
-		b.rex.Term(block, "resize", args{"columns": s.Columns, "rows": s.Rows, "cell_width_px": s.CellW, "cell_height_px": s.CellH}, nil)
+		rex.Term(block, "resize", args{"columns": s.Columns, "rows": s.Rows, "cell_width_px": s.CellW, "cell_height_px": s.CellH}, nil)
 	}
 }
 
-// arrange builds the front face from scratch, beside or above the panel.
+// keep takes a hidden terminal over from the app, and gives it a size. The size
+// comes first, because a new owner's last request takes effect at once.
+func (b *Board) keep(block string, s Size) {
+	fit(b.rex, block, s)
+	b.rex.Call("session.own_block", args{"block_ids": []string{block}, "mode": "take"}, nil)
+}
+
+// prepare gets a sticker ready for a pane of a size, and returns the square. A
+// sticker that is the right way up is shown by its own terminal.
+func (b *Board) prepare(id int, size Size) (square, error) {
+	q := square{id: id, turns: b.turnsOf(id), block: b.block(id)}
+	if q.turns == 0 {
+		fit(b.rex, q.block, size) // so that it arrives already laid out
+		b.rex.Call("session.disown_block", args{"block_ids": []string{q.block}}, nil)
+		return q, nil
+	}
+	b.keep(q.block, size)
+	var err error
+	q.block, err = b.stands.Show(id, q.turns)
+	if errors.Is(err, errNoStand) {
+		if err = b.makeStand(); err == nil {
+			q.block, err = b.stands.Show(id, q.turns)
+		}
+	}
+	return q, err
+}
+
+// turnsOf returns how many quarter turns clockwise a front sticker is turned.
+func (b *Board) turnsOf(id int) int {
+	if b.upright {
+		return 0
+	}
+	return b.cube.FrontTurns(id)
+}
+
+// arrange builds the grid from scratch, beside or above the panel.
 func (b *Board) arrange(split Split) error {
 	b.split = split
-	front := b.frontBlocks(b.cube)
-	for _, t := range front {
-		b.detach(t)
+	size := b.tile()
+	var want [9]square
+	for i, id := range b.cube.Front() {
+		q, err := b.prepare(id, size)
+		if err != nil { // better the wrong way up than not at all
+			q = square{id: id, block: b.block(id)}
+		}
+		want[i] = q
 	}
-	err := b.place(front[0], b.state.Panel, split.direction(), "before", split.Ratio)
+	for _, q := range append(b.shown[:], want[:]...) {
+		if q.block != "" {
+			b.detach(q.block)
+		}
+	}
+	b.shown = want
+	err := b.place(want[0].block, b.state.Panel, split.direction(), "before", split.Ratio)
 	for _, p := range []struct {
 		tile, beside int
 		direction    string
@@ -177,17 +270,21 @@ func (b *Board) arrange(split Split) error {
 		{5, 2, "vertical", 1. / 3}, {8, 5, "vertical", 1. / 2},
 	} {
 		if err == nil {
-			err = b.place(front[p.tile], front[p.beside], p.direction, "after", p.ratio)
+			err = b.place(want[p.tile].block, want[p.beside].block, p.direction, "after", p.ratio)
 		}
 	}
+	b.keepStands()
 	return err
 }
 
-func (b *Board) frontBlocks(c Cube) (blocks [9]string) {
-	for i, id := range c.Front() {
-		blocks[i] = b.block(id)
+func (b *Board) keepStands() {
+	var ids []int
+	for _, q := range b.shown {
+		if q.turns != 0 {
+			ids = append(ids, q.id)
+		}
 	}
-	return blocks
+	b.stands.Keep(ids)
 }
 
 // Split is how the window is divided between the panes and the panel.
@@ -215,14 +312,11 @@ func splitFor(w, h int) Split {
 
 // windowSize adds up the panes' sizes in pixels.
 func (b *Board) windowSize() (w, h int) {
-	front := b.frontBlocks(b.cube)
-	for _, block := range front[:3] {
-		s, _ := b.rex.Size(block)
-		w += s.Columns * s.CellW
-	}
-	for _, block := range []string{front[0], front[3], front[6]} {
-		s, _ := b.rex.Size(block)
-		h += s.Rows * s.CellH
+	for i := range 3 {
+		row, _ := b.rex.Size(b.shown[i].block)
+		col, _ := b.rex.Size(b.shown[i*3].block)
+		w += row.Columns * row.CellW
+		h += col.Rows * col.CellH
 	}
 	s, _ := b.rex.Size(b.state.Panel)
 	if b.split.Below {
@@ -244,7 +338,7 @@ func (b *Board) Square() error {
 	// Any pane beside the panel's border will do: the last one always is.
 	return b.rex.Call("session.resize_pane", args{
 		"direction": split.direction(), "ratio": split.Ratio,
-		"before_block_id": b.frontBlocks(b.cube)[8], "after_block_id": b.state.Panel,
+		"before_block_id": b.shown[8].block, "after_block_id": b.state.Panel,
 	}, nil)
 }
 
@@ -267,19 +361,24 @@ func (b *Board) Resized() {
 // to take the place of, so that their shells redraw now, out of sight, and not as
 // they arrive.
 func (b *Board) fitHidden() {
-	front := b.frontBlocks(b.cube)
 	var sizes [9]Size
-	for i, block := range front {
-		sizes[i], _ = b.rex.Size(block)
+	at := map[int]int{} // the square where each sticker in front is
+	for i, q := range b.shown {
+		sizes[i], _ = b.rex.Size(q.block)
+		at[q.id] = i
 	}
 	for id, block := range b.blocks() {
-		if block == "" || slices.Contains(front[:], block) {
-			continue
+		i, front := at[id]
+		if block == "" || front && b.shown[i].block == block {
+			continue // the app sizes the ones it shows
 		}
-		// Most turns bring a sticker to the same square of the front face as it has
-		// on its own.
-		if s, err := b.rex.Size(block); err == nil && s != sizes[id%9] {
-			b.resize(block, sizes[id%9])
+		if !front {
+			// Most turns bring a sticker to the same square of the front face as it has
+			// on its own.
+			i = id % 9
+		}
+		if s, err := b.rex.Size(block); err == nil && s != sizes[i] {
+			b.keep(block, sizes[i])
 		}
 	}
 }
@@ -303,11 +402,11 @@ func (b *Board) ToggleView() error {
 
 // Turn makes one move: it animates the 3D cube, and meanwhile changes the panes.
 // It hurries if there are many moves left to make.
-func (b *Board) Turn(m Move, left int) { b.turn(m, left, b.cube, true) }
+func (b *Board) Turn(m Move, left int) { b.turn(m, left, true) }
 
-// turn makes a move. If swap is set, it also changes the panes from the front face
-// of shown, which is what they show now, to that of the turned cube.
-func (b *Board) turn(m Move, left int, shown Cube, swap bool) {
+// turn makes a move. If swap is set, it also changes the panes to show the front
+// face of the turned cube.
+func (b *Board) turn(m Move, left int, swap bool) {
 	dur := b.speed
 	if m.Turns == 2 {
 		dur *= 1.4
@@ -320,7 +419,7 @@ func (b *Board) turn(m Move, left int, shown Cube, swap bool) {
 	start := time.Now()
 	b.view.Animate(m, d)
 	if swap {
-		if err := b.swap(shown, m, start, d); err != nil {
+		if err := b.swap(m.Flow(), start, d); err != nil {
 			b.view.Say("rearranging panes: " + err.Error())
 			w, h := b.windowSize()
 			if err := b.arrange(splitFor(w, h)); err != nil {
@@ -332,11 +431,8 @@ func (b *Board) turn(m Move, left int, shown Cube, swap bool) {
 	b.view.Settle(b.cube)
 }
 
-func (b *Board) swap(before Cube, m Move, start time.Time, d time.Duration) error {
-	old, now := b.frontBlocks(before), b.frontBlocks(b.cube)
-	if old == now {
-		return nil
-	}
+// swap changes the panes to show the front face as it is now, over a time d.
+func (b *Board) swap(flow Vec, start time.Time, d time.Duration) error {
 	v, err := b.rex.View()
 	if err != nil {
 		return err
@@ -346,38 +442,78 @@ func (b *Board) swap(before Cube, m Move, start time.Time, d time.Duration) erro
 		return fmt.Errorf("the cube's tab is gone")
 	}
 	tiled := win.Tiled()
-	for _, t := range old {
-		if _, ok := tiled[t]; !ok {
+	for _, q := range b.shown {
+		if _, ok := tiled[q.block]; !ok {
 			return fmt.Errorf("a pane was moved out of the grid")
 		}
 	}
-	// Panes that stay in front trade places, and the app glides them there.
-	stays := func(t string) bool { return slices.Contains(old[:], t) }
-	if !slices.ContainsFunc(now[:], func(t string) bool { return !stays(t) }) {
-		at := old
-		for i, want := range now {
-			if at[i] == want {
-				continue
-			}
-			j := slices.Index(at[:], want)
-			if err := b.rex.Call("session.swap_blocks", args{"block_id": at[i], "other_block_id": want}, nil); err != nil {
+	front := b.cube.Front()
+	defer b.keepStands()
+
+	// replace shows a sticker in pane i. The new pane opens beside the one it
+	// replaces, and that one leaves at once. The app then only ever sees a full-size
+	// pane. If it saw a half-open one, it would size the terminal to match, and the
+	// shell would wrap its prompt to fit.
+	focused := win.Focused
+	replace := func(i, id int) error {
+		old := b.shown[i]
+		size, err := b.rex.Size(old.block)
+		if err != nil {
+			return err
+		}
+		q, err := b.prepare(id, size)
+		if err != nil {
+			return err
+		}
+		if q.block != old.block {
+			if err := b.place(q.block, old.block, "vertical", "after", 0.5); err != nil {
 				return err
 			}
-			at[i], at[j] = at[j], at[i]
+			if focused == old.block && v.Active == win.ID { // keep the focus in this square
+				b.focus(q.block)
+				focused = q.block
+			}
+			if err := b.detach(old.block); err != nil {
+				return err
+			}
+		}
+		b.shown[i] = q
+		return nil
+	}
+
+	stays := true
+	for _, id := range front {
+		stays = stays && slices.ContainsFunc(b.shown[:], func(q square) bool { return q.id == id })
+	}
+	if stays {
+		// The same stickers, spun around. Turn each one, and then have them trade
+		// places, which the app animates.
+		for i, q := range b.shown {
+			if q.turns != b.turnsOf(q.id) {
+				if err := replace(i, q.id); err != nil {
+					return err
+				}
+			}
+		}
+		for i, id := range front {
+			if b.shown[i].id == id {
+				continue
+			}
+			j := slices.IndexFunc(b.shown[:], func(q square) bool { return q.id == id })
+			if err := b.rex.Call("session.swap_blocks", args{"block_id": b.shown[i].block, "other_block_id": b.shown[j].block}, nil); err != nil {
+				return err
+			}
+			b.shown[i], b.shown[j] = b.shown[j], b.shown[i]
 		}
 		return nil
 	}
 
-	// The others are replaced, a row or a column at a time in the direction of the
-	// turn, and in step with it. Each new pane opens beside the one it replaces, and
-	// that one leaves at once. The app then only ever sees a full-size pane. If it saw
-	// a half-open one, it would size the terminal to match, and the shell would wrap
-	// its prompt to fit.
-	flow := m.Flow()
+	// New stickers arrive a row or a column at a time, in the direction of the turn
+	// and in step with it.
 	for rank := range 3 {
 		time.Sleep(time.Until(start.Add(d * time.Duration(5+35*rank) / 100)))
-		for i, from := range old {
-			to, at := now[i], 2-i/3 // rows, from the bottom
+		for i, id := range front {
+			at := 2 - i/3 // rows, from the bottom
 			switch flow {
 			case Vec{0, -1, 0}:
 				at = i / 3
@@ -386,24 +522,35 @@ func (b *Board) swap(before Cube, m Move, start time.Time, d time.Duration) erro
 			case Vec{1, 0, 0}:
 				at = i % 3
 			}
-			if from == to || at != rank {
-				continue
-			}
-			if s, err := b.rex.Size(from); err == nil {
-				b.resize(to, s) // so that it arrives already laid out
-			}
-			if err := b.place(to, from, "vertical", "after", 0.5); err != nil {
-				return err
-			}
-			if win.Focused == from && v.Active == win.ID {
-				b.focus(to) // keep the focus in the same square
-			}
-			if err := b.detach(from); err != nil {
-				return err
+			if at == rank && b.shown[i].id != id {
+				if err := replace(i, id); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// SetUpright shows every sticker the right way up, or turned as it is on the cube.
+func (b *Board) SetUpright(upright bool) {
+	b.jobs <- func() {
+		b.upright = upright
+		if err := b.swap(Vec{}, time.Now(), 0); err != nil {
+			b.view.Say("rearranging panes: " + err.Error())
+		}
+	}
+}
+
+// FocusSticker goes to the pane of a sticker in front.
+func (b *Board) FocusSticker(id int) {
+	b.jobs <- func() {
+		for _, q := range b.shown {
+			if q.id == id {
+				b.focus(q.block)
+			}
+		}
+	}
 }
 
 func (b *Board) Do(ms []Move) {
@@ -420,11 +567,11 @@ func (b *Board) Do(ms []Move) {
 // turns, the panes change only during the second, and go straight to the face.
 func (b *Board) ShowFace(face int) {
 	b.jobs <- func() {
-		ms, shown := b.cube.FaceMoves(face), b.cube
+		ms := b.cube.FaceMoves(face)
 		for i, m := range ms {
 			b.history = append(b.history, m)
 			b.view.Record(b.history)
-			b.turn(m, len(b.jobs), shown, i == len(ms)-1)
+			b.turn(m, len(b.jobs), i == len(ms)-1)
 		}
 	}
 }
@@ -462,26 +609,28 @@ func (b *Board) Solve() {
 // can't have a hole in it.
 func (b *Board) Closed(block string) {
 	b.jobs <- func() {
-		id := slices.Index(b.blocks(), block)
-		if id < 0 {
-			return
-		}
 		if v, err := b.rex.View(); err != nil || v.Window(b.state.Window) == nil {
 			return // the whole tab was closed
 		}
-		front := b.cube.Front()
-		size, _ := b.rex.Size(b.block(front[0]))
-		if size.Columns == 0 {
-			size, _ = b.rex.Size(b.block(front[8]))
+		at := slices.IndexFunc(b.shown[:], func(q square) bool { return q.block == block })
+		if id := slices.Index(b.blocks(), block); id >= 0 {
+			size := b.tile()
+			if size.Columns == 0 {
+				size, _ = b.rex.Size(b.shown[0].block)
+			}
+			if err := b.spawn(id, size); err != nil {
+				b.view.Say("couldn't replace a terminal: " + err.Error())
+				return
+			}
+		} else if b.stands.Drop(block) {
+			if err := b.makeStand(); err != nil {
+				b.view.Say("couldn't replace a pane: " + err.Error())
+			}
 		}
-		if err := b.spawn(id, size); err != nil {
-			b.view.Say("couldn't replace a terminal: " + err.Error())
-			return
-		}
-		if i := slices.Index(front[:], id); i >= 0 {
+		if at >= 0 {
 			w, h := b.windowSize()
 			b.arrange(splitFor(w, h))
-			b.focus(b.block(id))
+			b.focus(b.shown[at].block)
 		}
 	}
 }

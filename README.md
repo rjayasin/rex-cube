@@ -22,7 +22,8 @@ Type these in the 3D panel, which has the focus when the cube opens:
 | backspace | Undo. |
 | `?` and `=` | Scramble, and solve. |
 | space | Switch the 3D view between its panel and the whole tab. |
-| `0`, `o`, `i` | Reset the view, keep text upright, and show the frame rate. |
+| `o` | Keep every sticker the right way up, in the panes and on the cube. Press it again to turn them as on a real cube. |
+| `0`, `i` | Reset the view, and show the frame rate. |
 | `q` | Quit. |
 
 Drag to look around, and click a front sticker to go to its pane. In the panes
@@ -109,6 +110,30 @@ the grid from scratch. If a shell exits, its sticker gets a new one.
 The window is divided to make the panes square, using their sizes in pixels, and
 again when the window changes size. Dragging the panel's border is left alone.
 
+### Turned panes (`stand.go`)
+
+Stickers turn with the cube, so a pane can be on its side or upside down. Rex can't
+rotate a pane, so a turned sticker is shown by a *stand-in*: a pane with a live
+picture of the sticker's terminal. The terminal itself stays hidden and keeps its
+size, so programs in it don't notice. A sticker that is the right way up is shown by
+its own terminal, as usual.
+
+- **Output.** The screen is read and drawn the same way as for the 3D view, but at the
+  pane's full resolution and with a cursor: at once after typing, 30 times a second in
+  the pane with the focus, and 5 times a second in the others.
+- **Input.** What you type in a stand-in is written to the terminal. The app encodes
+  keys, pastes and the mouse to suit the modes of the pane they are typed in, so the
+  stand-in copies the terminal's modes. Mouse positions are turned back to match.
+- **Scrolling.** The wheel scrolls the picture, or goes to the program if it uses the
+  mouse or the whole screen.
+
+A stand-in runs `rexcube stand`, which only sets its terminal up and waits. The panel
+draws on that terminal, and reads from it, through its tty. There are 18, enough for
+the panes that arrive in a turn and the ones that leave, and they are reused.
+
+Selecting text, clicking links and emoji don't work in a turned pane. Press `o` to get
+ordinary panes back.
+
 ### The colors (`theme.go`)
 
 The app applies its own theme to the terminals it shows, so a theme set through
@@ -126,7 +151,8 @@ the background, so that red text is readable on the red face.
    not at all while another tab is showing. Long scrollbacks are read less often,
    and only from the end.
 2. **Draw the text.** If a screen changed, its characters are drawn into an image
-   with Menlo (or Go Mono), with smaller copies for smooth shrinking.
+   with Menlo (or Go Mono, with other fonts for what those lack), and smaller copies
+   are made for smooth shrinking.
 3. **Draw the cube.** A software renderer finds where each pixel's ray meets each
    square's plane, which gives exact perspective. It splits the image across the
    CPU's cores.

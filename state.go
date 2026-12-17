@@ -21,6 +21,7 @@ type State struct {
 	Panel   string   // the block rexcube runs in
 	PID     int      // and its process
 	Blocks  []string // every sticker's terminal
+	Stands  []string // the stand-in panes; see stand.go
 }
 
 func stateDir() string {
@@ -66,7 +67,7 @@ func (s *State) Restore() error {
 	if v, err := rex.View(); err == nil && v.Active == s.Window && v.Window(s.Home) != nil {
 		rex.Call("session.focus_window", args{"window_id": s.Home}, nil)
 	}
-	for _, b := range s.Blocks {
+	for _, b := range append(s.Blocks, s.Stands...) {
 		if b != "" {
 			rex.Call("block.close", args{"block_id": b}, nil) // it may be gone already
 		}

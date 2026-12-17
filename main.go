@@ -37,6 +37,8 @@ func main() {
 		err = start()
 	case "panel": // what start runs in the new tab
 		err = panel(rest)
+	case "stand": // what a pane with a turned sticker runs
+		err = standMain()
 	case "guard": // what panel runs to clean up after itself
 		err = guard(rest)
 	case "stop":
@@ -213,12 +215,18 @@ func panel(a []string) error {
 	if s, err := strconv.ParseFloat(os.Getenv("REXCUBE_SPEED"), 64); err == nil && s > 0 {
 		board.speed /= s
 	}
+	typing, err := Dial(st.Rex, st.Session)
+	if err != nil {
+		return err
+	}
+	board.stands = NewStands(typing, board.block)
 	p := &Panel{board: board, scene: scene, quit: quit}
 
 	board.jobs <- func() { board.Start(size) }
 	go board.Run()
 	go scene.Run()
 	go scene.Feed(feed, board.block)
+	go board.stands.Run()
 	go p.input()
 	rex.Events(func(e Event) {
 		switch e.Type {
@@ -229,7 +237,9 @@ func panel(a []string) error {
 				quit <- syscall.SIGHUP
 			}
 		case "active_window_changed":
-			scene.update(func() { scene.hidden = e.Payload.WindowID != st.Window })
+			hidden := e.Payload.WindowID != st.Window
+			scene.update(func() { scene.hidden = hidden })
+			board.stands.Hide(hidden)
 		}
 	})
 	go p.watchSize()
