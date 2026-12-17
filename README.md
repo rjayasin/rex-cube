@@ -43,10 +43,10 @@ rexcube doesn't change your Rex settings. Quitting closes the tab and ends the p
 running in it. `q` asks first if any terminal is running more than a shell or a demo
 animation. Closing the tab doesn't ask.
 
-The demo runs `top`, `htop`, `cmatrix`, `vim`, `less`, `git log -p`, some one-off commands
-and some small animations. They are listed in [`demo.go`](demo.go). `q` stops all of them
-except `vim`. `htop`, `cmatrix` and `cowsay` need to be installed, for example with
-Homebrew.
+The demo runs `htop`, `cmatrix`, `asciiquarium`, `vim`, `less`, `git log -p`, some one-off
+commands and some small animations. They are listed in [`demo.go`](demo.go). `q` stops all
+of them except `vim`. `htop`, `cmatrix`, `asciiquarium` and `cowsay` need to be installed,
+for example with Homebrew.
 
 ## How it works
 

@@ -18,10 +18,10 @@ import (
 // all faces. A name in effects is an animation, and the rest are shell commands, in
 // which % is this repository's directory.
 var demoRuns = map[string]string{
-	"F1": "rain", "F2": `cowsay "I'm on a cube"`, "F3": "clock", "F5": "donut", "F7": "life", "F8": "htop", "F9": "top -s 2",
+	"F1": "rain", "F2": `cowsay "I'm on a cube"`, "F3": "clock", "F5": "donut", "F7": "life", "F9": "htop",
 	"R2": "fire", "R4": "maze", "R5": "cmatrix", "R6": "ls -la %", "R8": "waves",
 	"U1": "plasma", "U2": "git -C % log -p", "U3": "stars", "U5": "life", "U7": "git -C % log --oneline --graph | head -20", "U9": "equalizer",
-	"B2": "vim -R %/cube.go", "B4": "rain", "B6": "cal", "B8": "donut",
+	"B2": "vim -R %/cube.go", "B4": "rain", "B5": "asciiquarium", "B6": "cal", "B8": "donut",
 	"L1": "equalizer", "L3": "maze", "L5": "fire", "L7": "stars", "L9": "less %/README.md",
 	"D2": "waves", "D4": "clock", "D6": "plasma", "D8": "rain",
 }
