@@ -16,7 +16,7 @@ Type these in the 3D panel, which has the focus when the cube opens:
 | --- | --- |
 | `r` `l` `u` `d` `f` `b` | Turn a face. Shift reverses it. |
 | `m` `e` `s` | Turn a middle layer. |
-| `1` to `6` | Show a face in the panes: green, red, white, blue, orange or yellow, by its center. |
+| `1` to `6` | Show a face in the panes. The unfolded cube beside the hints has each face's number, and its colors now. |
 | arrows, or `x` `y` `z` | Turn the whole cube. |
 | `/` | Type a sequence, such as `R U2 F'`. A lowercase `r` or `Rw` is a wide turn here. |
 | backspace | Undo. |
@@ -167,6 +167,12 @@ key says how the last motion went. The mouse reports whole characters, so the
 view glides after it rather than jumping.
 
 Clicks use the same geometry: the ray through the mouse finds the sticker.
+
+### The unfolded cube (`net.go`)
+
+Each face is drawn as its number key would show it, and the one in the panes now has a
+white ring around it. Faces are told apart by their centers, so turning the whole cube doesn't
+change the net.
 
 ### Closing it (`state.go`)
 

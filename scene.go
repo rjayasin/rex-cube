@@ -35,16 +35,21 @@ type Scene struct {
 	rate     string    // how the last motion went, for the i key
 
 	wake  chan struct{}
-	image int  // the Kitty image ID now showing
-	drawn Size // the panel's size when it was last drawn
+	image int    // the Kitty image ID now showing the 3D cube: 1 or 2
+	net   int    // the one showing the net: 3 or 4
+	drawn Size   // the panel's size when it was last drawn
+	flat  string // what the net showed when it was last drawn
+
+	flatCols int // the net's width
 }
 
-const textRows = 5
+// footer is how many rows are below the 3D cube, for the text and the net.
+func (s Size) footer() int { return min(max(s.Rows/5, 5), 9) }
 
 func NewScene(size Size) *Scene {
 	return &Scene{
 		pose: Pose{Cube: NewCube(), Camera: defaultCamera}, camera: defaultCamera, size: size,
-		solved: true, wake: make(chan struct{}, 1), image: 1,
+		solved: true, wake: make(chan struct{}, 1), image: 1, net: 3,
 	}
 }
 
@@ -85,7 +90,7 @@ func (s *Scene) Orbit(dx, dy int) {
 
 // viewport is the cube's area, in cells.
 func (s Size) viewport() (cols, rows int) {
-	return max(1, s.Columns), max(1, s.Rows-textRows)
+	return max(1, s.Columns), max(1, s.Rows-s.footer())
 }
 
 // Rate says how smoothly the last motion was drawn.
@@ -240,13 +245,12 @@ func deflate(pix []byte) []byte {
 }
 
 // putImage writes an image of w by h pixels, RGB or RGBA, that fills cols by rows
-// cells from the top left, with the Kitty graphics protocol. It replaces the image
-// whose ID is last, and returns its own.
-func putImage(out *bytes.Buffer, pix []byte, w, h, cols, rows, last int) int {
+// cells with its top left at a cell, with the Kitty graphics protocol. It then
+// deletes the image whose ID is last.
+func putImage(out *bytes.Buffer, pix []byte, w, h, col, row, cols, rows, id, last int) {
 	data := base64.StdEncoding.EncodeToString(deflate(pix))
-	next := 3 - last
-	head := fmt.Sprintf("a=T,f=%d,o=z,s=%d,v=%d,i=%d,p=1,c=%d,r=%d,C=1,q=2,", len(pix)/(w*h)*8, w, h, next, cols, rows)
-	out.WriteString("\x1b[H")
+	head := fmt.Sprintf("a=T,f=%d,o=z,s=%d,v=%d,i=%d,p=1,c=%d,r=%d,C=1,q=2,", len(pix)/(w*h)*8, w, h, id, cols, rows)
+	fmt.Fprintf(out, "\x1b[%d;%dH", row+1, col+1)
 	for data != "" {
 		n := min(4096, len(data))
 		more := 0
@@ -257,7 +261,6 @@ func putImage(out *bytes.Buffer, pix []byte, w, h, cols, rows, last int) int {
 		data, head = data[n:], "q=2,"
 	}
 	fmt.Fprintf(out, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", last)
-	return next
 }
 
 // draw shows p, with the image's shorter side at most limit pixels.
@@ -275,15 +278,43 @@ func (s *Scene) draw(p *Pose, size Size, limit float64) {
 		// The text below the cube moves with the panel's bottom edge, and the cube's
 		// background is transparent, so erase what was drawn at the old size.
 		out.WriteString("\x1b[0m\x1b[2J")
-		s.drawn = size
+		s.drawn, s.flat = size, ""
 	}
-	s.image = putImage(&out, pix, w, h, cols, rows, s.image)
-	s.drawText(&out, size)
+	putImage(&out, pix, w, h, 0, 0, cols, rows, 3-s.image, s.image)
+	s.image = 3 - s.image
+	s.drawText(&out, size, s.drawNet(&out, &p.Cube, size))
 	out.WriteString("\x1b[?2026l")
 	os.Stdout.Write(out.Bytes())
 }
 
-func (s *Scene) drawText(out *bytes.Buffer, size Size) {
+const hintColumns = 64 // what the hints need
+
+// drawNet draws the unfolded cube to the right of the text, if it has changed, and
+// returns how many columns that leaves for the text.
+func (s *Scene) drawNet(out *bytes.Buffer, c *Cube, size Size) int {
+	rows := size.footer()
+	pix, w, err := []uint8(nil), 0, error(nil)
+	if key := fmt.Sprint(*c); key != s.flat {
+		pix, w, err = drawNet(*c, rows*size.CellH)
+		if err != nil {
+			return size.Columns
+		}
+		s.flat, s.flatCols = key, (w+size.CellW-1)/size.CellW
+	}
+	col := min(hintColumns, max(0, size.Columns-s.flatCols))
+	if pix != nil {
+		// Fill whole cells, so that the squares stay square.
+		full := make([]uint8, s.flatCols*size.CellW*rows*size.CellH*4)
+		for y := range len(pix) / (w * 4) {
+			copy(full[y*s.flatCols*size.CellW*4:], pix[y*w*4:(y+1)*w*4])
+		}
+		putImage(out, full, s.flatCols*size.CellW, rows*size.CellH, col, size.Rows-rows, s.flatCols, rows, 7-s.net, s.net)
+		s.net = 7 - s.net
+	}
+	return max(0, col-2)
+}
+
+func (s *Scene) drawText(out *bytes.Buffer, size Size, columns int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := "solved"
@@ -293,27 +324,31 @@ func (s *Scene) drawText(out *bytes.Buffer, size Size) {
 	if s.history != "" {
 		status += "  " + s.history
 	}
-	if len(status) > size.Columns { // keep the latest moves
-		status = "…" + status[len(status)-size.Columns+1:]
+	if len(status) > columns { // keep the latest moves
+		status = "…" + status[len(status)-max(columns-1, 0):]
 	}
-	show := "show a face "
-	for i, t := range themes {
-		show += fmt.Sprintf("\x1b[0;38;2;%d;%d;%d;48;2;%d;%d;%dm %d ", t.Fg[0], t.Fg[1], t.Fg[2], t.Bg[0], t.Bg[1], t.Bg[2], i+1)
+	message := ""
+	if time.Now().Before(s.expires) {
+		message = s.message
 	}
-	hints := [4]string{
-		show,
+	lines := [5]string{
+		status,
 		"r l u d f b turn · shift reverses · arrows turn the whole cube",
 		"/ type moves · ⌫ undo · space full view · drag to look around",
-		"q quit · ? scramble · = solve · o upright text · 0 reset view",
+		"1–6 show a face · ? scramble · = solve · o upright · q quit",
+		message,
 	}
-	if s.message != "" && time.Now().Before(s.expires) {
-		hints[0] = "\x1b[0;1m" + s.message
-	}
-	lines := append([]string{"\x1b[0;1m" + status}, hints[:]...)
+	first := size.Rows - size.footer() + (size.footer()-len(lines))/2
 	for i, l := range lines {
-		// Wrapping is off, so a narrow panel cuts lines short. The most useful keys
-		// come first.
-		fmt.Fprintf(out, "\x1b[%d;1H\x1b[0;2m\x1b[K%s\x1b[0m", size.Rows-textRows+1+i, l)
+		if r := []rune(l); len(r) > columns {
+			l = string(r[:columns])
+		}
+		look := "2" // dim
+		if i == 0 || i == 4 {
+			look = "1"
+		}
+		// Clear only as far as the net.
+		fmt.Fprintf(out, "\x1b[%d;1H\x1b[0m%s\x1b[%d;1H\x1b[%sm%s\x1b[0m", first+i+1, strings.Repeat(" ", columns), first+i+1, look, l)
 	}
 }
 

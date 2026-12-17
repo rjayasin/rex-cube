@@ -133,6 +133,45 @@ func TestStandPicture(t *testing.T) {
 	}
 }
 
+func TestNet(t *testing.T) {
+	c := turn(t, "R U F'")
+	for face := range 6 {
+		if got := c.FaceView(face); got[4] != face*9+4 {
+			t.Errorf("face %d shows center %d", face+1, got[4])
+		}
+	}
+	const h = 342
+	solved, w, err := drawNet(NewCube(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(pix []uint8, face, x, y int) RGB { // the color of a sticker of a face
+		size := float64(w) / 4
+		px, py := int((float64(netPlace[face][0])+0.17+0.33*float64(x))*size), int((float64(netPlace[face][1])+0.17+0.33*float64(y))*size)
+		p := pix[(py*w+px)*4:]
+		return RGB{p[0], p[1], p[2]}
+	}
+	for face := range 6 {
+		if got := at(solved, face, 0, 0); got != themes[face].Bg {
+			t.Errorf("face %d is %v", face+1, got)
+		}
+	}
+	r := turn(t, "R")
+	pix, _, _ := drawNet(r, h)
+	if at(pix, 0, 2, 0) != themes[5].Bg || at(pix, 2, 2, 2) != themes[0].Bg || at(pix, 0, 0, 0) != themes[0].Bg {
+		t.Error("R should bring yellow to the right of green, and green to the right of white")
+	}
+	// Holding the cube another way doesn't change the net's colors.
+	held := turn(t, "R y x")
+	for face := range 6 {
+		if held.FaceView(face) != r.FaceView(face) {
+			t.Errorf("turning the whole cube changed face %d", face+1)
+		}
+	}
+	pix, w, _ = drawNet(c, h)
+	savePNG(t, "net", pix, w, len(pix)/w/4)
+}
+
 func BenchmarkRender(b *testing.B) {
 	p := testPose(b)
 	for b.Loop() {

@@ -288,7 +288,8 @@ func (s *Stands) draw(st *Stand) error {
 		}
 		l := g.Draw(parseScreen(text, size.Columns, size.Rows, st.scroll, th), size.Columns, size.Rows, cur, th)
 		out.WriteString("\x1b[?2026h" + th.osc())
-		st.image = putImage(&out, l.turned(w, h, st.turns, th.Bg).pix, w, h, pane.Columns, pane.Rows, st.image)
+		putImage(&out, l.turned(w, h, st.turns, th.Bg).pix, w, h, 0, 0, pane.Columns, pane.Rows, 3-st.image, st.image)
+		st.image = 3 - st.image
 		out.WriteString("\x1b[?2026l")
 		st.drawn = drawn
 	}
