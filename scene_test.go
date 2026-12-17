@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -90,13 +91,78 @@ func TestResetView(t *testing.T) {
 			now = now.Add(frameTime)
 			s.step(now, frameTime)
 		}
-		s.ResetView()
+		s.ResetView(0.3)
+		now = time.Now()
 		for range 200 {
 			now = now.Add(frameTime)
 			s.step(now, frameTime)
 		}
 		if _, _, ok := cellOf(s, 4); !ok {
 			t.Errorf("the front can't be seen after dragging by %v", drag)
+		}
+	}
+}
+
+// TestPresent checks that showing a face starts from exactly what is on the screen,
+// takes the shortest turn, and ends in the starting view.
+func TestPresent(t *testing.T) {
+	apart := func(a, b mat3) float64 { return math.Abs(b.mul(a.transpose()).swing().Angle) }
+	for _, held := range []string{"R R'", "y", "x' z", "R U M2 E"} {
+		for _, view := range []Camera{defaultCamera, {-0.52 - math.Pi/2, 0.44}, {-1.9, 0.1}, {2.6, -0.5}, {9, 1.5}, {0.4, -1.5}} {
+			for face := range 6 {
+				s := NewScene(Size{139, 70, 17, 38})
+				s.pose.Cube = turn(t, held)
+				s.pose.Camera, s.camera = view, view
+				before := map[int]vec3{}
+				for _, q := range s.pose.quads() {
+					before[q.id] = q.center
+				}
+
+				c, turned := s.pose.Cube, identity
+				for _, m := range c.FaceMoves(face) {
+					c.Apply(m)
+					turned = m.matrix(1).mul(turned)
+				}
+				shortest := apart(s.pose.view(), defaultCamera.matrix().mul(turned))
+				s.Present(c, turned, 0.3)
+				for _, q := range s.pose.quads() {
+					if d := q.center.add(before[q.id], -1); q.id >= 0 && d.dot(d) > 1e-12 {
+						t.Fatalf("%s, %v, face %d: sticker %d jumps", held, view, face, q.id)
+					}
+				}
+
+				path, last := 0.0, s.pose.view()
+				for now := s.swing.started; s.step(now, frameTime); now = now.Add(frameTime) {
+					path += apart(last, s.pose.view())
+					last = s.pose.view()
+				}
+				if math.Abs(path-shortest) > 1e-6 || path > math.Pi+1e-6 {
+					t.Errorf("%s, %v, face %d: turned by %.3f, want %.3f", held, view, face, path, shortest)
+				}
+				if s.pose.Cube[face*9+4].Normal != axisF || apart(last, defaultCamera.matrix()) > 1e-6 {
+					t.Errorf("%s, %v, face %d: didn't end in front", held, view, face)
+				}
+			}
+		}
+	}
+
+	// A face already dragged to where it will be shown doesn't turn at all.
+	s := NewScene(Size{139, 70, 17, 38})
+	s.pose.Camera.Yaw -= math.Pi / 2
+	ms, _ := ParseMoves("y")
+	s.Present(turn(t, "y"), ms[0].matrix(1), 0.3)
+	if a := math.Abs(s.swing.Angle); a > 1e-6 {
+		t.Errorf("turned by %.3f to a face already in view", a)
+	}
+}
+
+// TestPresentFlow checks that the panes move the same way as the cube.
+func TestPresentFlow(t *testing.T) {
+	for _, moves := range []string{"x", "x'", "y", "y'"} {
+		s := NewScene(Size{139, 70, 17, 38})
+		ms, _ := ParseMoves(moves)
+		if _, flow := s.Present(turn(t, moves), ms[0].matrix(1), 0.3); flow != ms[0].Flow() {
+			t.Errorf("%s: flows %v, want %v", moves, flow, ms[0].Flow())
 		}
 	}
 }

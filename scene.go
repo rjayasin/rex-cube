@@ -32,7 +32,12 @@ type Scene struct {
 	size     Size
 	camera   Camera    // where the view is headed; pose.Camera glides there
 	moved    time.Time // when something last moved
-	rate     string    // how the last motion went, for the i key
+	swing    struct {  // a move of the view that pose.Swing is partway through
+		Swing
+		started  time.Time
+		duration time.Duration
+	}
+	rate string // how the last motion went, for the i key
 
 	wake  chan struct{}
 	image int    // the Kitty image ID now showing the 3D cube: 1 or 2
@@ -148,20 +153,61 @@ func (s *Scene) Visible() (ids [54]bool, hidden bool) {
 	return ids, s.hidden
 }
 
-// ResetView goes back to the starting view, by the shorter way round.
-func (s *Scene) ResetView() {
+// ResetView goes back to the starting view, at speed seconds for a quarter turn.
+func (s *Scene) ResetView(speed float64) {
+	s.update(func() { s.swingFrom(s.pose.view(), speed) })
+}
+
+// Present shows the cube held another way, as c, in the starting view. Turned is how
+// it was turned to get there. The view and the cube go there together in one turn, the
+// shortest there is from what is on the screen now. Present returns how long that
+// takes, and which way the front moves, if it does.
+func (s *Scene) Present(c Cube, turned mat3, speed float64) (d time.Duration, flow Vec) {
 	s.update(func() {
-		turns := math.Round((s.camera.Yaw - defaultCamera.Yaw) / (2 * math.Pi))
-		s.camera = Camera{Yaw: defaultCamera.Yaw + turns*2*math.Pi, Pitch: defaultCamera.Pitch}
+		// Hold the cube the new way at once, and look at it from where it seems not
+		// to have turned yet.
+		from := s.pose.view().mul(turned.transpose())
+		s.pose.Cube, s.pose.Move = c, nil
+		s.swingFrom(from, speed)
+		d = s.swing.duration
+		// The angle shrinks to nothing, so the motion is the other way about the axis.
+		dx, dy := -s.swing.Axis[1]*s.swing.Angle, s.swing.Axis[0]*s.swing.Angle
+		switch {
+		case max(math.Abs(dx), math.Abs(dy)) < 0.01:
+		case math.Abs(dx) > math.Abs(dy):
+			flow[0] = int(math.Copysign(1, dx))
+		default:
+			flow[1] = int(math.Copysign(1, dy))
+		}
 	})
+	return d, flow
+}
+
+// swingFrom starts to move the view from a rotation to the starting view.
+func (s *Scene) swingFrom(from mat3, speed float64) {
+	s.camera, s.pose.Camera = defaultCamera, defaultCamera
+	s.swing.Swing = from.mul(defaultCamera.matrix().transpose()).swing()
+	s.pose.Swing = s.swing.Swing
+	quarters := math.Abs(s.swing.Angle) / (math.Pi / 2)
+	s.swing.started = time.Now()
+	s.swing.duration = time.Duration(speed * (0.6 + 0.4*quarters) * float64(time.Second))
+}
+
+// ease returns how far a motion has gone, from 0 to 1, with a gentle start and end.
+func ease(since, duration time.Duration) float64 {
+	t := min(max(float64(since)/float64(max(duration, 1)), 0), 1)
+	return t * t * (3 - 2*t)
 }
 
 // step moves everything on by dt and reports whether anything is still moving.
 func (s *Scene) step(now time.Time, dt time.Duration) bool {
 	moving := false
 	if s.pose.Move != nil {
-		t := min(float64(now.Sub(s.started))/float64(max(s.duration, 1)), 1)
-		s.pose.Progress = t * t * (3 - 2*t)
+		s.pose.Progress = ease(now.Sub(s.started), s.duration)
+		moving = true
+	}
+	if s.pose.Swing.Angle != 0 {
+		s.pose.Swing.Angle = s.swing.Angle * (1 - ease(now.Sub(s.swing.started), s.swing.duration))
 		moving = true
 	}
 	// The mouse is reported a whole character at a time, so follow it smoothly.

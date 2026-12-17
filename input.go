@@ -90,9 +90,9 @@ func (p *Panel) key(c byte) {
 	case '=':
 		p.board.Solve()
 	case '1', '2', '3', '4', '5', '6':
-		p.showFace(int(c - '1'))
+		p.board.ShowFace(int(c - '1'))
 	case '0':
-		p.scene.ResetView()
+		p.scene.ResetView(p.board.speed)
 	case 'o':
 		upright := false
 		p.scene.update(func() {
@@ -117,13 +117,6 @@ func (p *Panel) key(c byte) {
 			p.move(name)
 		}
 	}
-}
-
-// showFace puts a face in the panes, and turns the view back to where the front of
-// the cube can be seen, however it was dragged.
-func (p *Panel) showFace(face int) {
-	p.scene.ResetView()
-	p.board.ShowFace(face)
 }
 
 // askQuit quits, but asks for a second press if programs would be ended.
@@ -158,7 +151,7 @@ func (p *Panel) mouse(button, x, y int, press bool) {
 		face := p.scene.FaceAt(x, y)
 		if face >= 0 && face == d.face && time.Since(d.clicked) < doubleClick {
 			d.clicked = time.Time{}
-			p.showFace(face)
+			p.board.ShowFace(face)
 			return
 		}
 		d.clicked, d.face = time.Now(), face

@@ -81,7 +81,10 @@ slices, wide turns and whole-cube rotations, and it gives:
 
 The number keys turn the whole cube until the chosen face is in front and the right
 way up. So a face always has its terminals in the same squares, until you turn its
-layers. That takes at most two turns, and the panes go straight to the face.
+layers. That may take two moves, but you see only one motion: the view and the cube go
+together from what is on the screen, however you dragged it, to the new face in front.
+It is a single turn about one axis, the shortest there is, and never more than half
+way round. A face that you already dragged into place hardly moves.
 
 Solve isn't a solver. It plays the moves since the start backwards, after merging
 repeated turns of the same layer.

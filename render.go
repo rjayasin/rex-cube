@@ -32,14 +32,60 @@ func (m mat3) mul(n mat3) (r mat3) {
 
 var identity = mat3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
 
-func rotation(axis Vec, angle float64) mat3 {
+func rotation(a vec3, angle float64) mat3 {
 	s, c := math.Sincos(angle)
-	a, t := axis.f(), 1-c
+	t := 1 - c
 	return mat3{
 		{c + a[0]*a[0]*t, a[0]*a[1]*t - a[2]*s, a[0]*a[2]*t + a[1]*s},
 		{a[1]*a[0]*t + a[2]*s, c + a[1]*a[1]*t, a[1]*a[2]*t - a[0]*s},
 		{a[2]*a[0]*t - a[1]*s, a[2]*a[1]*t + a[0]*s, c + a[2]*a[2]*t},
 	}
+}
+
+func (m mat3) transpose() (r mat3) {
+	for i := range 3 {
+		for j := range 3 {
+			r[i][j] = m[j][i]
+		}
+	}
+	return r
+}
+
+// swing returns the axis and the angle, at most half a turn, of a rotation.
+func (m mat3) swing() Swing {
+	v := vec3{m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]} // the axis × 2 sin(angle)
+	size, cos2 := math.Sqrt(v.dot(v)), m[0][0]+m[1][1]+m[2][2]-1
+	angle := math.Atan2(size, cos2)
+	if angle < 1e-6 {
+		return Swing{}
+	}
+	if cos2 < -1.9 {
+		// Near half a turn v vanishes, but m + 1 is then about 2 × axis × axis.
+		k := 0
+		for i := range 3 {
+			if m[i][i] > m[k][k] {
+				k = i
+			}
+		}
+		n := vec3{m[0][k] + m[k][0], m[1][k] + m[k][1], m[2][k] + m[k][2]}
+		n[k] -= cos2
+		if n.dot(v) < 0 {
+			angle = -angle
+		}
+		v, size = n, math.Sqrt(n.dot(n))
+	}
+	return Swing{vec3{}.add(v, 1/size), angle}
+}
+
+// matrix returns how far a move has turned its layers, for a progress of 0 to 1.
+func (m Move) matrix(progress float64) mat3 {
+	return rotation(m.Axis.f(), -math.Pi/2*float64(m.Turns)*progress)
+}
+
+// Swing is a rotation, in camera space.
+type Swing struct {
+	Axis  vec3
+	Angle float64
 }
 
 type Camera struct{ Yaw, Pitch float64 }
@@ -54,7 +100,7 @@ const (
 )
 
 func (c Camera) matrix() mat3 {
-	return rotation(axisR, c.Pitch).mul(rotation(axisU, c.Yaw))
+	return rotation(axisR.f(), c.Pitch).mul(rotation(axisU.f(), c.Yaw))
 }
 
 // quad is a square in camera space.
@@ -73,15 +119,21 @@ type Pose struct {
 	Move     *Move
 	Progress float64 // 0 to 1
 	Camera   Camera
+	Swing    Swing // how far the view still is from Camera
 	Textures [54]*Texture
 	Upright  bool // draw each face's text the right way up, as the panes do
 }
 
+// view returns the rotation from the cube's space to the camera's.
+func (p *Pose) view() mat3 {
+	return rotation(p.Swing.Axis, p.Swing.Angle).mul(p.Camera.matrix())
+}
+
 func (p *Pose) quads() []quad {
-	cam := p.Camera.matrix()
+	cam := p.view()
 	turning := identity
 	if p.Move != nil {
-		turning = rotation(p.Move.Axis, -math.Pi/2*float64(p.Move.Turns)*p.Progress)
+		turning = p.Move.matrix(p.Progress)
 	}
 	var out []quad
 	add := func(pos, normal, up Vec, out_ float64, q quad) {

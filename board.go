@@ -407,33 +407,38 @@ func (b *Board) ToggleView() error {
 
 // Turn makes one move: it animates the 3D cube, and meanwhile changes the panes.
 // It hurries if there are many moves left to make.
-func (b *Board) Turn(m Move, left int) { b.turn(m, left, true) }
-
-// turn makes a move. If swap is set, it also changes the panes to show the front
-// face of the turned cube.
-func (b *Board) turn(m Move, left int, swap bool) {
-	dur := b.speed
+func (b *Board) Turn(m Move, left int) {
+	dur := b.pace(left)
 	if m.Turns == 2 {
 		dur *= 1.4
-	}
-	if left > 2 {
-		dur *= max(0.35, 1-float64(left)*0.08)
 	}
 	d := time.Duration(dur * float64(time.Second))
 	b.cube.Apply(m)
 	start := time.Now()
 	b.view.Animate(m, d)
-	if swap {
-		if err := b.swap(m.Flow(), start, d); err != nil {
-			b.view.Say("rearranging panes: " + err.Error())
-			w, h := b.windowSize()
-			if err := b.arrange(splitFor(w, h)); err != nil {
-				b.view.Say("couldn't rearrange the panes: " + err.Error())
-			}
+	b.follow(m.Flow(), start, d)
+	b.view.Settle(b.cube)
+}
+
+// pace returns how many seconds a quarter turn takes with some moves left to make.
+func (b *Board) pace(left int) float64 {
+	if left > 2 {
+		return b.speed * max(0.35, 1-float64(left)*0.08)
+	}
+	return b.speed
+}
+
+// follow changes the panes in step with a motion of the 3D cube that takes a time d,
+// and waits for that to end.
+func (b *Board) follow(flow Vec, start time.Time, d time.Duration) {
+	if err := b.swap(flow, start, d); err != nil {
+		b.view.Say("rearranging panes: " + err.Error())
+		w, h := b.windowSize()
+		if err := b.arrange(splitFor(w, h)); err != nil {
+			b.view.Say("couldn't rearrange the panes: " + err.Error())
 		}
 	}
 	time.Sleep(time.Until(start.Add(d)))
-	b.view.Settle(b.cube)
 }
 
 // swap changes the panes to show the front face as it is now, over a time d.
@@ -568,15 +573,22 @@ func (b *Board) Do(ms []Move) {
 	}
 }
 
-// ShowFace turns the whole cube to put a face in the panes. If that takes two
-// turns, the panes change only during the second, and go straight to the face.
+// ShowFace turns the whole cube to put a face in the panes, and the view back to the
+// front, however it was dragged. It may take two moves, but they are seen as one.
 func (b *Board) ShowFace(face int) {
 	b.jobs <- func() {
 		ms := b.cube.FaceMoves(face)
-		for i, m := range ms {
+		turned := identity
+		for _, m := range ms {
 			b.history = append(b.history, m)
+			b.cube.Apply(m)
+			turned = m.matrix(1).mul(turned)
+		}
+		start := time.Now()
+		d, flow := b.view.Present(b.cube, turned, b.pace(len(b.jobs)))
+		if len(ms) > 0 {
 			b.view.Record(b.history)
-			b.turn(m, len(b.jobs), i == len(ms)-1)
+			b.follow(flow, start, d)
 		}
 	}
 }
