@@ -165,9 +165,11 @@ func (p *Panel) mouse(button, x, y int, press bool) {
 		if face >= 0 && face == d.face && time.Since(d.clicked) < doubleClick {
 			d.clicked = time.Time{}
 			p.board.ShowFace(face)
-			return
+		} else {
+			d.clicked, d.face = time.Now(), face
 		}
-		d.clicked, d.face = time.Now(), face
+		// After a double click too, if that face is in front already: the click gave the
+		// focus to this panel.
 		if id, side := p.scene.Pick(x, y); id >= 0 && side == axisF {
 			p.board.FocusSticker(id)
 		}
