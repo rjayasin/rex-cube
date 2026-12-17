@@ -228,7 +228,7 @@ func panel(a []string) error {
 	if err != nil {
 		return err
 	}
-	board.stands = NewStands(typing, board.block)
+	board.stands = NewStands(typing, board.block, scene.Moving)
 	p := &Panel{board: board, scene: scene, quit: quit}
 
 	board.jobs <- func() { board.Start(size) }

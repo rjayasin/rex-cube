@@ -34,6 +34,7 @@ type Stand struct {
 	modes   string // the terminal modes copied from the sticker's terminal
 	scroll  int    // lines scrolled back
 	focused bool
+	rough   bool // the picture now is a quick one
 	due     time.Time
 	typed   time.Time
 
@@ -49,6 +50,7 @@ type Stand struct {
 type Stands struct {
 	rex   *Rex
 	block func(id int) string // a sticker's terminal
+	busy  func() bool         // whether the 3D cube is moving
 
 	mu     sync.Mutex
 	all    []*Stand
@@ -57,8 +59,8 @@ type Stands struct {
 	wake   chan struct{}
 }
 
-func NewStands(rex *Rex, block func(int) string) *Stands {
-	return &Stands{rex: rex, block: block, glyphs: map[[2]int]*Glyphs{}, wake: make(chan struct{}, 1)}
+func NewStands(rex *Rex, block func(int) string, busy func() bool) *Stands {
+	return &Stands{rex: rex, block: block, busy: busy, glyphs: map[[2]int]*Glyphs{}, wake: make(chan struct{}, 1)}
 }
 
 // Make creates a stand-in and leaves it hidden. created is called with its block
@@ -120,7 +122,8 @@ func standMain() error {
 
 // Show puts a sticker on a stand-in, and returns its block. It uses the one whose
 // block is now if there is one, where it is. Otherwise it takes one that is free, drawn
-// and ready to place in a pane of a size.
+// and ready to place in a pane of a size. While the 3D cube moves, the picture is a
+// rough one, so that up to nine of them don't hold up the motion.
 func (s *Stands) Show(now string, id, turns int, size Size) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -139,13 +142,15 @@ func (s *Stands) Show(now string, id, turns int, size Size) (string, error) {
 		s.rex.Call("session.set_block_label", args{"block_id": st.block, "label": stickerName(id)}, nil)
 	}
 	st.turns = turns
-	return st.block, s.draw(st)
+	st.drawn = ""
+	return st.block, s.draw(st, s.busy())
 }
 
 var errNoStand = errors.New("no stand-in pane is free")
 
-// Keep frees all stand-ins but these, and draws those again soon, in case the app
-// missed a picture that was drawn before it showed the pane.
+// Keep frees all stand-ins but these, and draws those again once the 3D cube is still:
+// the pictures may be rough, or the app may have missed one that was drawn before it
+// showed the pane.
 func (s *Stands) Keep(blocks []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -186,15 +191,16 @@ func (s *Stands) Run() {
 		s.mu.Lock()
 		for _, st := range s.all {
 			now := time.Now()
-			if st.id < 0 || s.hidden || now.Before(st.due) {
+			typing := now.Sub(st.typed) < 200*time.Millisecond
+			if st.id < 0 || s.hidden || now.Before(st.due) || s.busy() && !typing {
 				continue
 			}
-			s.draw(st)
+			s.draw(st, false)
 			wait := 200 * time.Millisecond
 			if st.focused {
 				wait = 33 * time.Millisecond
 			}
-			if now.Sub(st.typed) < 200*time.Millisecond {
+			if typing {
 				wait = 0
 			}
 			// A long scrollback is slower to read, so read it less often.
@@ -208,8 +214,9 @@ func (s *Stands) Run() {
 // come after the screen's contents.
 var tailPattern = regexp.MustCompile(`\x1b\[(\d+);(\d+)H(?:\x1b\[=(\d+);1u)?$`)
 
-// draw brings a stand-in's picture up to date. The caller holds mu.
-func (s *Stands) draw(st *Stand) error {
+// draw brings a stand-in's picture up to date. A rough one has half the resolution.
+// The caller holds mu.
+func (s *Stands) draw(st *Stand, rough bool) error {
 	ws, err := unix.IoctlGetWinsize(int(st.tty.Fd()), unix.TIOCGWINSZ)
 	if err != nil {
 		return err
@@ -273,7 +280,7 @@ func (s *Stands) draw(st *Stand) error {
 	}
 
 	drawn := fmt.Sprint(st.id, real, st.turns, st.scroll, cur, pane, size, text)
-	if drawn != st.drawn {
+	if drawn != st.drawn || st.rough && !rough {
 		th := &themes[st.id/9]
 		if pane != st.pane {
 			out.WriteString(th.osc() + "\x1b[0m\x1b[2J")
@@ -285,7 +292,11 @@ func (s *Stands) draw(st *Stand) error {
 			along, across = h, w
 		}
 		st.cellW, st.cellH = max(3, along/size.Columns), max(6, across/size.Rows)
-		g, err := s.glyphsFor(st.cellW, st.cellH)
+		cellW, cellH := st.cellW, st.cellH
+		if rough {
+			w, h, cellW, cellH = w/2, h/2, max(3, cellW/2), max(6, cellH/2)
+		}
+		g, err := s.glyphsFor(cellW, cellH)
 		if err != nil {
 			return err
 		}
@@ -294,7 +305,7 @@ func (s *Stands) draw(st *Stand) error {
 		putImage(&out, l.turned(w, h, st.turns, th.Bg).pix, w, h, 0, 0, pane.Columns, pane.Rows, 3-st.image, st.image)
 		st.image = 3 - st.image
 		out.WriteString("\x1b[?2026l")
-		st.drawn = drawn
+		st.drawn, st.rough = drawn, rough
 	}
 	_, err = st.tty.Write(out.Bytes())
 	return err
@@ -305,7 +316,7 @@ func (s *Stands) glyphsFor(w, h int) (*Glyphs, error) {
 	if g := s.glyphs[key]; g != nil {
 		return g, nil
 	}
-	if len(s.glyphs) > 8 { // sizes from before the window was resized
+	if len(s.glyphs) > 16 { // sizes from before the window was resized
 		clear(s.glyphs)
 	}
 	g, err := NewGlyphs(w, h)

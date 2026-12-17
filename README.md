@@ -154,7 +154,9 @@ right way up are shown by their own terminals.
 
 - **Output.** The panel reads and draws the screen as it does for the 3D view, but at the
   pane's full resolution and with a cursor. It updates the picture right after you type, 30
-  times a second in the pane with the focus, and 5 times a second in the others.
+  times a second in the pane with the focus, and 5 times a second in the others. While the
+  3D cube moves, new pictures have half the resolution and the others aren't updated, so
+  that they don't slow the motion down. They are drawn in full when it stops.
 - **Input.** What you type in a stand-in is written to the sticker's terminal. The app
   encodes keys, pastes and mouse events according to the modes of the pane, so the
   stand-in copies the terminal's modes. Mouse positions are rotated to match.
@@ -205,8 +207,9 @@ A frame is drawn only when something has changed. Motion runs at 60 frames a sec
 are drawn one ahead, so that a slow one is still ready in time. They are sent at even
 intervals, and each shows the cube as it should be at that moment. The
 resolution of a motion depends on how long the frames of the last one took. It stays the
-same during a motion, because text shimmers when it changes. When the cube stops, it is
-drawn in full detail.
+same during a motion, because text shimmers when it changes. Turns use a lower one than
+drags, so that their frames take less time to send. When the cube stops, it is drawn in
+full detail.
 
 The panel asks for the mouse position in pixels (mode 1016), so that the view follows a drag
 in small steps. If the terminal doesn't support that, it gets whole characters.

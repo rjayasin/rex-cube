@@ -168,6 +168,13 @@ func (s *Scene) Visible() (ids [54]bool, hidden, moving bool) {
 	return ids, s.hidden, time.Since(s.moved) < restDelay
 }
 
+// Moving reports whether the cube or the view is moving.
+func (s *Scene) Moving() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pose.Move != nil || s.pose.Swing.Angle != 0 || time.Since(s.moved) < restDelay/2
+}
+
 // ResetView goes back to the starting view, at speed seconds for a quarter turn.
 func (s *Scene) ResetView(speed float64) {
 	s.update(func() { s.swingFrom(s.pose.view(), speed) })
@@ -205,7 +212,7 @@ func (s *Scene) swingFrom(from mat3, speed float64) {
 	s.pose.Swing = s.swing.Swing
 	quarters := math.Abs(s.swing.Angle) / (math.Pi / 2)
 	s.swing.started, s.swing.fresh = time.Now(), true
-	s.swing.duration = time.Duration(speed * (0.6 + 0.4*quarters) * float64(time.Second))
+	s.swing.duration = time.Duration(speed * (0.7 + 0.5*quarters) * float64(time.Second))
 }
 
 // ease returns how far a motion has gone, from 0 to 1, with a gentle start and end.
@@ -261,6 +268,7 @@ const (
 	restDetail      = 1400.0
 	minMotionDetail = 360.0
 	maxMotionDetail = 900.0
+	maxTurnDetail   = 680.0 // a turn is too quick to see more, and smaller frames get there in time
 )
 
 // pace chooses how detailed a motion is.
@@ -303,6 +311,7 @@ func (s *Scene) Run() {
 	pace := pace{detail: 720}
 	var first time.Time // when the current motion began
 	frames := 0
+	turning := false // whether that is a turn, and not a drag
 
 	// Frames are shown at even intervals, and each is drawn as things will be when it is
 	// shown. Drawing starts early enough that a slow frame can take the time of two.
@@ -333,15 +342,21 @@ func (s *Scene) Run() {
 			}
 			s.mu.Unlock()
 
+			if frames == 0 {
+				turning = pose.Move != nil || pose.Swing.Angle != 0
+			}
 			limit, at := pace.detail, show
+			if turning {
+				limit = min(limit, maxTurnDetail)
+			}
 			if resting {
 				limit, at = restDetail, time.Time{}
 			}
 			if !hidden {
 				s.out = <-empty
 				s.draw(&pose, size, limit, resting)
-				if !resting {
-					pace.frame(time.Since(began))
+				if !resting { // at the full detail it would have taken longer, by area
+					pace.frame(time.Duration(float64(time.Since(began)) * pace.detail * pace.detail / limit / limit))
 				}
 				ready <- picture{s.out, at}
 			}
