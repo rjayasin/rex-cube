@@ -1,0 +1,4 @@
+#!/bin/sh
+# Builds rexcube if anything changed, then runs it. Run ./cube help for commands.
+cd_to=$(cd "$(dirname "$0")" && pwd) || exit
+(cd "$cd_to" && go build -o bin/rexcube .) && exec "$cd_to/bin/rexcube" "$@"

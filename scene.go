@@ -1,0 +1,273 @@
+package main
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// Scene is the panel: the 3D cube, drawn with the Kitty graphics protocol, and
+// a few lines of text below it. Any goroutine may change it, and Run draws it.
+type Scene struct {
+	mu       sync.Mutex
+	pose     Pose
+	started  time.Time
+	duration time.Duration
+	history  string
+	solved   bool
+	message  string
+	expires  time.Time
+	hidden   bool // another tab is showing
+	size     Size
+
+	wake  chan struct{}
+	image int // the Kitty image ID now showing
+}
+
+const textRows = 4
+
+func NewScene(size Size) *Scene {
+	return &Scene{
+		pose: Pose{Cube: NewCube(), Camera: defaultCamera}, size: size,
+		solved: true, wake: make(chan struct{}, 1), image: 1,
+	}
+}
+
+func (s *Scene) update(fn func()) {
+	s.mu.Lock()
+	fn()
+	s.mu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Scene) Say(msg string) {
+	s.update(func() { s.message, s.expires = msg, time.Now().Add(6*time.Second) })
+	time.AfterFunc(6100*time.Millisecond, func() { s.update(func() {}) })
+}
+
+func (s *Scene) Record(h []Move) { s.update(func() { s.history = formatMoves(h) }) }
+
+func (s *Scene) Animate(m Move, d time.Duration) {
+	s.update(func() { s.pose.Move, s.pose.Progress, s.started, s.duration = &m, 0, time.Now(), d })
+}
+
+func (s *Scene) Settle(c Cube) {
+	s.update(func() { s.pose.Move, s.pose.Cube, s.solved = nil, c, c.Solved() })
+}
+
+// Orbit turns the view by a number of cells, as dragged.
+func (s *Scene) Orbit(dx, dy int) {
+	s.update(func() {
+		c := &s.pose.Camera
+		c.Yaw += float64(dx*s.size.CellW) * 0.008
+		c.Pitch = min(max(c.Pitch+float64(dy*s.size.CellH)*0.008, -1.5), 1.5)
+	})
+}
+
+// viewport is the cube's area, in cells.
+func (s Size) viewport() (cols, rows int) {
+	return max(1, s.Columns), max(1, s.Rows-textRows)
+}
+
+// Pick returns the sticker under a cell, or -1.
+func (s *Scene) Pick(col, row int) (id int, sticker Sticker) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cols, rows := s.size.viewport()
+	id = s.pose.Pick((float64(col)+0.5)*float64(s.size.CellW), (float64(row)+0.5)*float64(s.size.CellH), cols*s.size.CellW, rows*s.size.CellH)
+	if id >= 0 {
+		sticker = s.pose.Cube[id]
+	}
+	return id, sticker
+}
+
+// Visible reports which stickers can be seen now.
+func (s *Scene) Visible() (ids [54]bool, hidden bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, q := range s.pose.quads() {
+		if q.id >= 0 {
+			ids[q.id] = true
+		}
+	}
+	return ids, s.hidden
+}
+
+func (s *Scene) Run() {
+	for range s.wake {
+		for {
+			frame := time.Now()
+			s.mu.Lock()
+			moving := s.pose.Move != nil
+			if moving {
+				t := min(float64(time.Since(s.started))/float64(max(s.duration, 1)), 1)
+				s.pose.Progress = t * t * (3 - 2*t)
+			}
+			pose, size, hidden := s.pose, s.size, s.hidden
+			s.mu.Unlock()
+			if !hidden {
+				s.draw(&pose, size)
+			}
+			if !moving {
+				break
+			}
+			time.Sleep(time.Until(frame.Add(time.Second / 30)))
+		}
+		time.Sleep(15 * time.Millisecond) // gather changes that come together
+	}
+}
+
+func (s *Scene) draw(p *Pose, size Size) {
+	cols, rows := size.viewport()
+	w, h := cols*size.CellW, rows*size.CellH
+	// Full detail at rest, and fewer pixels in motion, to keep frames flowing.
+	limit := 1400.0
+	if p.Move != nil {
+		limit = 640
+	}
+	if m := float64(min(w, h)); m > limit {
+		w, h = int(float64(w)*limit/m), int(float64(h)*limit/m)
+	}
+	pix := p.Render(w, h)
+
+	var z bytes.Buffer
+	zw, _ := zlib.NewWriterLevel(&z, zlib.BestSpeed)
+	zw.Write(pix)
+	zw.Close()
+	data := base64.StdEncoding.EncodeToString(z.Bytes())
+
+	var out bytes.Buffer
+	out.WriteString("\x1b[?2026h\x1b[H") // show the whole frame at once
+	next := 3 - s.image
+	head := fmt.Sprintf("a=T,f=32,o=z,s=%d,v=%d,i=%d,p=1,c=%d,r=%d,C=1,q=2,", w, h, next, cols, rows)
+	for data != "" {
+		n := min(4096, len(data))
+		more := 0
+		if n < len(data) {
+			more = 1
+		}
+		fmt.Fprintf(&out, "\x1b_G%sm=%d;%s\x1b\\", head, more, data[:n])
+		data, head = data[n:], "q=2,"
+	}
+	fmt.Fprintf(&out, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", s.image)
+	s.image = next
+	s.drawText(&out, size)
+	out.WriteString("\x1b[?2026l")
+	os.Stdout.Write(out.Bytes())
+}
+
+func (s *Scene) drawText(out *bytes.Buffer, size Size) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	status := "solved"
+	if !s.solved {
+		status = fmt.Sprintf("%d moves", len(strings.Fields(s.history)))
+	}
+	if s.history != "" {
+		status += "  " + s.history
+	}
+	if len(status) > size.Columns { // keep the latest moves
+		status = "…" + status[len(status)-size.Columns+1:]
+	}
+	hints := [3]string{
+		"r l u d f b turn · shift: reverse · arrows: whole cube",
+		"/ type moves · ⌫ undo · space full view · drag to look around",
+		"q quit · ⌃⌘R turns from any pane · ? scramble · = solve",
+	}
+	if s.message != "" && time.Now().Before(s.expires) {
+		hints[0] = "\x1b[0;1m" + s.message
+	}
+	lines := append([]string{"\x1b[0;1m" + status}, hints[:]...)
+	for i, l := range lines {
+		// Wrapping is off, so a narrow panel cuts lines short. The most useful keys
+		// come first.
+		fmt.Fprintf(out, "\x1b[%d;1H\x1b[0;2m\x1b[K%s\x1b[0m", size.Rows-textRows+1+i, l)
+	}
+}
+
+func terminalSize() Size {
+	ws, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ)
+	if err != nil || ws.Col == 0 {
+		return Size{80, 24, 8, 16}
+	}
+	s := Size{Columns: int(ws.Col), Rows: int(ws.Row), CellW: 8, CellH: 16}
+	if ws.Xpixel > 0 && ws.Ypixel > 0 {
+		s.CellW, s.CellH = int(ws.Xpixel/ws.Col), int(ws.Ypixel/ws.Row)
+	}
+	return s
+}
+
+const tailBytes = 128 << 10
+
+// Feed keeps the stickers' textures showing what their terminals show. Those in
+// view are read several times a second and the rest every few seconds.
+func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
+	glyphs, err := NewGlyphs()
+	if err != nil {
+		s.Say("can't draw text on the cube: " + err.Error())
+		return
+	}
+	var due [54]time.Time
+	var seen [54]string
+	for {
+		visible, hidden := s.Visible()
+		for id := 0; id < 54 && !hidden; id++ {
+			now := time.Now()
+			if soon := now.Add(250 * time.Millisecond); visible[id] && due[id].After(soon) {
+				due[id] = soon
+			}
+			block := blocks(id)
+			if block == "" || now.Before(due[id]) {
+				continue
+			}
+			text, size, err := readScreen(rex, block)
+			// A long scrollback is slower to read, so read it less often.
+			cost := time.Since(now)
+			due[id] = now.Add(max(250*time.Millisecond, cost*25))
+			if !visible[id] {
+				due[id] = now.Add(3 * time.Second)
+			}
+			key := fmt.Sprint(size.Columns, size.Rows, block, text)
+			if err != nil || size.Columns < 1 || size.Rows < 1 || key == seen[id] {
+				continue
+			}
+			seen[id] = key
+			size.Columns, size.Rows = min(size.Columns, 200), min(size.Rows, 100)
+			tex := glyphs.Draw(parseScreen(text, size.Columns, size.Rows, &themes[id/9]), size.Columns, size.Rows)
+			s.update(func() { s.pose.Textures[id] = tex })
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+}
+
+// readScreen returns the end of a terminal's contents. This server can only
+// format the whole scrollback, so a long one is read from its tail.
+func readScreen(rex *Rex, block string) (string, Size, error) {
+	size, err := rex.Size(block)
+	if err != nil {
+		return "", size, err
+	}
+	var r struct {
+		Content string
+		ID      int
+		Total   int
+	}
+	err = rex.Term(block, "format", args{"format": "vt", "max_bytes": tailBytes}, &r)
+	if err != nil || r.ID == 0 {
+		return r.Content, size, err
+	}
+	var tail struct{ Data string }
+	err = rex.Term(block, "blob_read", args{"id": r.ID, "offset": max(0, r.Total-tailBytes), "max_bytes": 2 * tailBytes}, &tail)
+	_, text, _ := strings.Cut(tail.Data, "\n") // drop the partial first line
+	return text, size, err
+}

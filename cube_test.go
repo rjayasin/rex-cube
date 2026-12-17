@@ -1,0 +1,104 @@
+package main
+
+import "testing"
+
+func turn(t *testing.T, s string) Cube {
+	t.Helper()
+	ms, err := ParseMoves(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewCube()
+	for _, m := range ms {
+		c.Apply(m)
+	}
+	return c
+}
+
+// front spells the front face's colors in reading order.
+func front(c Cube) string {
+	s := ""
+	for _, id := range c.Front() {
+		s += string(faceNames[id/9])
+	}
+	return s
+}
+
+func TestFrontFace(t *testing.T) {
+	for moves, want := range map[string]string{
+		"R":  "FFDFFDFFD", // the down face comes up the right column
+		"R'": "FFUFFUFFU",
+		"L":  "UFFUFFUFF",
+		"U":  "RRRFFFFFF",
+		"U'": "LLLFFFFFF",
+		"D":  "FFFFFFLLL",
+		"R2": "FFBFFBFFB",
+		"F":  "FFFFFFFFF",
+		"B":  "FFFFFFFFF",
+		"M":  "FUFFUFFUF",
+		"E":  "FFFLLLFFF",
+		"r":  "FDDFDDFDD",
+		"x":  "DDDDDDDDD",
+		"y":  "RRRRRRRRR",
+		"x'": "UUUUUUUUU",
+		"y2": "BBBBBBBBB",
+	} {
+		if got := front(turn(t, moves)); got != want {
+			t.Errorf("%s: front is %s, want %s", moves, got, want)
+		}
+	}
+}
+
+func TestFrontSpinsClockwise(t *testing.T) {
+	c := turn(t, "F")
+	if got, want := c.Front(), [9]int{6, 3, 0, 7, 4, 1, 8, 5, 2}; got != want {
+		t.Errorf("F: got %v, want %v", got, want)
+	}
+}
+
+func TestIdentities(t *testing.T) {
+	solved := NewCube()
+	for _, s := range []string{"R R'", "RRRR", "U2U2", "R M' L' x'", "(R U R' U')" + "RUR'U'RUR'U'RUR'U'RUR'U'RUR'U'", "Rw L'x'", "z F' S' B"} {
+		if got := turn(t, s); got != solved {
+			t.Errorf("%s should do nothing", s)
+		}
+	}
+	if c := turn(t, "R U"); c.Solved() {
+		t.Error("R U should not be solved")
+	}
+	if c := turn(t, "x y'"); !c.Solved() {
+		t.Error("a whole-cube rotation should stay solved")
+	}
+}
+
+func TestUnwind(t *testing.T) {
+	c := NewCube()
+	h := append(Scramble(40), Scramble(5)...)
+	for _, m := range append(h, Unwind(h)...) {
+		c.Apply(m)
+	}
+	if c != NewCube() {
+		t.Error("Unwind didn't restore the cube")
+	}
+	rr, _ := ParseMoves("R R U U' R")
+	if got := formatMoves(Unwind(rr)); got != "R" {
+		t.Errorf("Unwind(R R U U' R) = %q, want R", got)
+	}
+}
+
+func TestFlow(t *testing.T) {
+	for s, want := range map[string]Vec{"R": {0, 1, 0}, "L": {0, -1, 0}, "U": {-1, 0, 0}, "D'": {-1, 0, 0}, "F": {}} {
+		ms, _ := ParseMoves(s)
+		if got := ms[0].Flow(); got != want {
+			t.Errorf("%s flows %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	for _, s := range []string{"", "Q", "R U foo", "2R"} {
+		if _, err := ParseMoves(s); err == nil {
+			t.Errorf("ParseMoves(%q) should fail", s)
+		}
+	}
+}
