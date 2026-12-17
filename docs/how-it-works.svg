@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 748" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1012" role="img" aria-labelledby="t d">
 <title id="t">How rexcube works</title>
-<desc id="d">./cube opens a tab running rexcube panel. Moves typed there go to the Board, which animates the 3D Scene and swaps panes in Rex through bridge.lua. The Scene reads every terminal's screen back. When the panel ends, rexcube guard closes everything.</desc>
+<desc id="d">./cube opens a tab running rexcube panel. Moves typed or clicked there go to the Board, which turns the 3D Scene and changes the nine panes in Rex. Stand-ins show turned stickers. The Scene reads every terminal's screen back. A turn of a side changes three panes, and showing another face changes all nine. When the panel ends, rexcube guard closes everything.</desc>
 <defs>
 <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#c9d1d9"/></marker>
 </defs>
@@ -15,122 +15,205 @@ text{font:15px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica
 .g{fill:#161b22;stroke:#444c56}
 .d{stroke-dasharray:5 4}
 </style>
-<rect x=".5" y=".5" width="899" height="747" rx="10" fill="#0d1117" stroke="#444c56"/>
+<rect x=".5" y=".5" width="899" height="1011" rx="10" fill="#0d1117" stroke="#444c56"/>
 
 <!-- Starting and turning -->
-<rect class="c" x="24" y="24" width="392" height="92" rx="8"/>
+<rect class="c" x="24" y="24" width="340" height="98" rx="8"/>
 <text x="42" y="54" class="h">Start it</text>
-<text x="42" y="78">Builds the program and opens the Cube tab</text>
+<text x="42" y="78">Builds the program and opens its tab</text>
 <text x="42" y="102" class="m">./cube &#8594; bin/rexcube start</text>
-<rect class="c" x="464" y="24" width="392" height="92" rx="8"/>
-<text x="482" y="54" class="h">Type a move in the 3D panel</text>
-<text x="482" y="78"><tspan class="m">r u f…</tspan> or <tspan class="m">/R U2 F'</tspan></text>
-<text x="482" y="102" class="m">input.go</text>
+<rect class="c" x="396" y="24" width="460" height="98" rx="8"/>
+<text x="414" y="54" class="h">Type or click in the 3D panel</text>
+<text x="414" y="78"><tspan class="m">r u f</tspan> or <tspan class="m">/R U2 F'</tspan> turns layers</text>
+<text x="414" y="99"><tspan class="m">1</tspan> to <tspan class="m">6</tspan>, or a double-click, shows a face</text>
+<text x="838" y="54" class="m" text-anchor="end">input.go</text>
 
 <!-- The panel -->
-<rect class="g" x="24" y="186" width="832" height="174" rx="8"/>
-<text x="44" y="212" class="k">THE PANEL <tspan class="m" dx="8">bin/rexcube panel</tspan></text>
-<path class="l" d="M220 116V180" marker-end="url(#a)"/>
-<circle cx="220" cy="146" r="12" fill="#fff"/>
-<text x="220" y="151" class="n">1</text>
-<path class="l" d="M660 116V218" marker-end="url(#a)"/>
-<circle cx="660" cy="146" r="12" fill="#fff"/>
-<text x="660" y="151" class="n">2</text>
-<rect class="c" x="44" y="224" width="346" height="116" rx="8"/>
-<text x="62" y="254" class="h">Scene</text>
-<text x="62" y="278">Draws the 3D cube at 60 frames a</text>
-<text x="62" y="299">second, with live terminals on it</text>
-<text x="62" y="323" class="m">scene.go render.go screen.go</text>
-<rect class="c" x="490" y="224" width="346" height="116" rx="8"/>
-<text x="508" y="254" class="h">Board</text>
-<text x="508" y="278">Turns the cube and works out which</text>
-<text x="508" y="299">nine terminals belong in front</text>
-<text x="508" y="323" class="m">board.go cube.go theme.go stand.go</text>
-<path class="l" d="M490 288H396" marker-end="url(#a)"/>
-<circle cx="443" cy="264" r="12" fill="#fff"/>
-<text x="443" y="269" class="n">3</text>
+<rect class="g" x="24" y="200" width="832" height="216" rx="8"/>
+<text x="40" y="226" class="k">THE PANEL <tspan class="m" dx="8">bin/rexcube panel</tspan></text>
+<path class="l" d="M194 122V194" marker-end="url(#a)"/>
+<circle cx="194" cy="156" r="12" fill="#fff"/>
+<text x="194" y="161" class="n">1</text>
+<path class="l" d="M498 122V232" marker-end="url(#a)"/>
+<circle cx="498" cy="156" r="12" fill="#fff"/>
+<text x="498" y="161" class="n">2</text>
+<rect class="c" x="40" y="238" width="245" height="160" rx="8"/>
+<text x="54" y="268" class="h">Scene</text>
+<text x="54" y="292">Draws the 3D cube, with live</text>
+<text x="54" y="313">terminals on it, and the</text>
+<text x="54" y="334">unfolded one</text>
+<text x="54" y="358" class="m">scene.go render.go</text>
+<text x="54" y="379" class="m">screen.go net.go</text>
+<rect class="c" x="317" y="238" width="245" height="160" rx="8"/>
+<text x="331" y="268" class="h">Board</text>
+<text x="331" y="292">Turns the cube and works out</text>
+<text x="331" y="313">which nine terminals belong</text>
+<text x="331" y="334">in front</text>
+<text x="331" y="358" class="m">board.go cube.go</text>
+<text x="331" y="379" class="m">theme.go</text>
+<rect class="c" x="594" y="238" width="245" height="160" rx="8"/>
+<text x="608" y="268" class="h">Stand-ins</text>
+<text x="608" y="292">Show the turned stickers: live</text>
+<text x="608" y="313">pictures, on their side or</text>
+<text x="608" y="334">upside down</text>
+<text x="608" y="358" class="m">stand.go</text>
+<path class="l" d="M317 318H291" marker-end="url(#a)"/>
+<circle cx="301" cy="294" r="12" fill="#fff"/>
+<text x="301" y="299" class="n">3</text>
+<path class="l" d="M562 318H588" marker-end="url(#a)"/>
+<circle cx="578" cy="294" r="12" fill="#fff"/>
+<text x="578" y="299" class="n">5</text>
 
 <!-- Rex -->
-<rect class="g" x="24" y="448" width="832" height="180" rx="8"/>
-<text x="44" y="474" class="k">REX <tspan class="m" dx="8">rex server</tspan></text>
-<path class="l" d="M217 448V346" marker-end="url(#a)"/>
-<circle cx="217" cy="404" r="12" fill="#fff"/>
-<text x="217" y="409" class="n">5</text>
-<text x="239" y="400">read screens</text>
-<text x="239" y="420" class="m">rex do bridge.lua</text>
-<path class="l" d="M781 340V486" marker-end="url(#a)"/>
-<circle cx="781" cy="404" r="12" fill="#fff"/>
-<text x="781" y="409" class="n">4</text>
-<text x="759" y="400" text-anchor="end">swap panes</text>
-<text x="759" y="420" class="m" text-anchor="end">rex do bridge.lua</text>
-<rect x="724" y="492" width="36" height="36" rx="4" fill="#009b48"/>
-<rect x="763" y="492" width="36" height="36" rx="4" fill="#009b48"/>
-<rect x="802" y="492" width="36" height="36" rx="4" fill="#ffd500"/>
-<rect x="724" y="531" width="36" height="36" rx="4" fill="#009b48"/>
-<rect x="763" y="531" width="36" height="36" rx="4" fill="#009b48"/>
-<rect x="802" y="531" width="36" height="36" rx="4" fill="#ffd500"/>
-<rect x="724" y="570" width="36" height="36" rx="4" fill="#009b48"/>
-<rect x="763" y="570" width="36" height="36" rx="4" fill="#009b48"/>
-<rect x="802" y="570" width="36" height="36" rx="4" fill="#ffd500"/>
-<text x="704" y="536" class="h" text-anchor="end">9 panes in front</text>
-<text x="704" y="560" text-anchor="end">the terminals you use</text>
-<rect x="44" y="498" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="62" y="498" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="80" y="498" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="44" y="516" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="62" y="516" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="80" y="516" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="44" y="534" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="62" y="534" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="80" y="534" width="16" height="16" rx="2" fill="#d32f4b"/>
-<rect x="108" y="498" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="126" y="498" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="144" y="498" width="16" height="16" rx="2" fill="#009b48"/>
-<rect x="108" y="516" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="126" y="516" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="144" y="516" width="16" height="16" rx="2" fill="#009b48"/>
-<rect x="108" y="534" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="126" y="534" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="144" y="534" width="16" height="16" rx="2" fill="#009b48"/>
-<rect x="172" y="498" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="190" y="498" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="208" y="498" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="172" y="516" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="190" y="516" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="208" y="516" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="172" y="534" width="16" height="16" rx="2" fill="#f4f4f0"/>
-<rect x="190" y="534" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="208" y="534" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="236" y="498" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="254" y="498" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="272" y="498" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="236" y="516" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="254" y="516" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="272" y="516" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="236" y="534" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="254" y="534" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="272" y="534" width="16" height="16" rx="2" fill="#ff7a2e"/>
-<rect x="300" y="498" width="16" height="16" rx="2" fill="#ffd500"/>
-<rect x="318" y="498" width="16" height="16" rx="2" fill="#ffd500"/>
-<rect x="336" y="498" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="300" y="516" width="16" height="16" rx="2" fill="#ffd500"/>
-<rect x="318" y="516" width="16" height="16" rx="2" fill="#ffd500"/>
-<rect x="336" y="516" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<rect x="300" y="534" width="16" height="16" rx="2" fill="#ffd500"/>
-<rect x="318" y="534" width="16" height="16" rx="2" fill="#ffd500"/>
-<rect x="336" y="534" width="16" height="16" rx="2" fill="#2f6fd6"/>
-<text x="44" y="580" class="h">45 hidden terminals</text>
-<text x="44" y="604">out of sight, but still running</text>
-<path class="l" d="M372 524H528" marker-start="url(#a)" marker-end="url(#a)"/>
-<text x="450" y="510" text-anchor="middle">3 in, 3 out</text>
+<rect class="g" x="24" y="500" width="832" height="196" rx="8"/>
+<text x="40" y="526" class="k">REX <tspan class="m" dx="8">rex server</tspan></text>
+<path class="l" d="M162 500V404" marker-end="url(#a)"/>
+<circle cx="162" cy="458" r="12" fill="#fff"/>
+<text x="162" y="463" class="n">6</text>
+<text x="184" y="454">read screens</text>
+<text x="184" y="474" class="m">rex do bridge.lua</text>
+<path class="l" d="M498 398V548" marker-end="url(#a)"/>
+<circle cx="498" cy="458" r="12" fill="#fff"/>
+<text x="498" y="463" class="n">4</text>
+<text x="520" y="454">change panes</text>
+<text x="520" y="474" class="m">rex do bridge.lua</text>
+<path class="l" d="M716 398V546" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="734" y="454">pictures down,</text>
+<text x="734" y="474">typing up</text>
+<rect x="44" y="556" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="62" y="556" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="80" y="556" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="44" y="574" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="62" y="574" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="80" y="574" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="44" y="592" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="62" y="592" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="80" y="592" width="16" height="16" rx="2" fill="#d32f4b"/>
+<rect x="108" y="556" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="126" y="556" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="144" y="556" width="16" height="16" rx="2" fill="#009b48"/>
+<rect x="108" y="574" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="126" y="574" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="144" y="574" width="16" height="16" rx="2" fill="#009b48"/>
+<rect x="108" y="592" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="126" y="592" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="144" y="592" width="16" height="16" rx="2" fill="#009b48"/>
+<rect x="172" y="556" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="190" y="556" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="208" y="556" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="172" y="574" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="190" y="574" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="208" y="574" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="172" y="592" width="16" height="16" rx="2" fill="#f4f4f0"/>
+<rect x="190" y="592" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="208" y="592" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="236" y="556" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="254" y="556" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="272" y="556" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="236" y="574" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="254" y="574" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="272" y="574" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="236" y="592" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="254" y="592" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="272" y="592" width="16" height="16" rx="2" fill="#ff7a2e"/>
+<rect x="300" y="556" width="16" height="16" rx="2" fill="#ffd500"/>
+<rect x="318" y="556" width="16" height="16" rx="2" fill="#ffd500"/>
+<rect x="336" y="556" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="300" y="574" width="16" height="16" rx="2" fill="#ffd500"/>
+<rect x="318" y="574" width="16" height="16" rx="2" fill="#ffd500"/>
+<rect x="336" y="574" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<rect x="300" y="592" width="16" height="16" rx="2" fill="#ffd500"/>
+<rect x="318" y="592" width="16" height="16" rx="2" fill="#ffd500"/>
+<rect x="336" y="592" width="16" height="16" rx="2" fill="#2f6fd6"/>
+<text x="44" y="640" class="h">45 hidden terminals</text>
+<text x="44" y="664">out of sight, but still running</text>
+<path class="l" d="M372 582H640" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="498" y="610" text-anchor="middle">3, 6 or 9 swap places</text>
+<rect x="661" y="554" width="34" height="34" rx="3" fill="#009b48"/>
+<rect x="699" y="554" width="34" height="34" rx="3" fill="#009b48"/>
+<rect x="737" y="554" width="34" height="34" rx="3" fill="#ffd500"/>
+<rect x="661" y="592" width="34" height="34" rx="3" fill="#009b48"/>
+<rect x="699" y="592" width="34" height="34" rx="3" fill="#009b48"/>
+<rect x="737" y="592" width="34" height="34" rx="3" fill="#ffd500"/>
+<rect x="661" y="630" width="34" height="34" rx="3" fill="#009b48"/>
+<rect x="699" y="630" width="34" height="34" rx="3" fill="#009b48"/>
+<rect x="737" y="630" width="34" height="34" rx="3" fill="#ffd500"/>
+<text x="716" y="684" class="h" text-anchor="middle">9 panes in front</text>
+
+<!-- What a move changes -->
+<rect class="g" x="24" y="720" width="832" height="180" rx="8"/>
+<text x="40" y="746" class="k">WHAT CHANGES IN FRONT</text>
+<text x="40" y="778" class="h"><tspan class="m" style="font-size:17px">r</tspan><tspan dx="10">3 in, 3 out</tspan></text>
+<rect x="40" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="63" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="86" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="40" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="63" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="86" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="40" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="63" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="86" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<path class="l" d="M118 827H144" marker-end="url(#a)"/>
+<rect x="154" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="177" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="200" y="794" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="154" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="177" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="200" y="817" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="154" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="177" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="200" y="840" width="20" height="20" rx="2" fill="#ffd500"/>
+<text x="40" y="884">A side or a middle layer</text>
+<text x="317" y="778" class="h"><tspan class="m" style="font-size:17px">2</tspan><tspan dx="10">9 in, 9 out</tspan></text>
+<rect x="317" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="340" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="363" y="794" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="317" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="340" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="363" y="817" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="317" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="340" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="363" y="840" width="20" height="20" rx="2" fill="#ffd500"/>
+<path class="l" d="M395 827H421" marker-end="url(#a)"/>
+<rect x="431" y="794" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="454" y="794" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="477" y="794" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="431" y="817" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="454" y="817" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="477" y="817" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="431" y="840" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="454" y="840" width="20" height="20" rx="2" fill="#d32f4b"/>
+<rect x="477" y="840" width="20" height="20" rx="2" fill="#d32f4b"/>
+<text x="317" y="884">Another face, or the whole cube</text>
+<text x="594" y="778" class="h"><tspan class="m" style="font-size:17px">f</tspan><tspan dx="10">0 in, 0 out</tspan></text>
+<rect x="594" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="617" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="640" y="794" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="594" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="617" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="640" y="817" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="594" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="617" y="840" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="640" y="840" width="20" height="20" rx="2" fill="#ffd500"/>
+<path class="l" d="M672 827H698" marker-end="url(#a)"/>
+<rect x="708" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="731" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="754" y="794" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="708" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="731" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="754" y="817" width="20" height="20" rx="2" fill="#009b48"/>
+<rect x="708" y="840" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="731" y="840" width="20" height="20" rx="2" fill="#ffd500"/>
+<rect x="754" y="840" width="20" height="20" rx="2" fill="#ffd500"/>
+<text x="594" y="884">The front: same nine, turned</text>
 
 <!-- The guard -->
-<rect class="c d" x="24" y="660" width="832" height="64" rx="8"/>
-<text x="44" y="698" class="h">Guard</text>
-<text x="104" y="698">Closes the cube once the panel ends, for any reason</text>
-<text x="836" y="698" class="m" text-anchor="end">bin/rexcube guard, state.go</text>
-<path class="l d" d="M856 282H878V692H862" marker-end="url(#a)"/>
-<path class="l d" d="M440 660V634" marker-end="url(#a)"/>
-<circle cx="878" cy="540" r="12" fill="#fff"/>
-<text x="878" y="545" class="n">6</text>
+<rect class="c d" x="24" y="924" width="832" height="64" rx="8"/>
+<text x="44" y="962" class="h">Guard</text>
+<text x="104" y="962">Closes the cube once the panel ends, for any reason</text>
+<text x="836" y="962" class="m" text-anchor="end">bin/rexcube guard, state.go</text>
+<path class="l d" d="M856 308H878V956H862" marker-end="url(#a)"/>
+<circle cx="878" cy="708" r="12" fill="#fff"/>
+<text x="878" y="713" class="n">7</text>
+<path class="l d" d="M24 956H11V598H18" marker-end="url(#a)"/>
 </svg>
