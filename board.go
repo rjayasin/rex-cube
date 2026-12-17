@@ -666,17 +666,6 @@ func (b *Board) SetUpright(upright bool) {
 	}
 }
 
-// FocusSticker goes to the pane of a sticker in front.
-func (b *Board) FocusSticker(id int) {
-	b.jobs <- func() {
-		for _, q := range b.shown {
-			if q.id == id {
-				b.focus(q.block)
-			}
-		}
-	}
-}
-
 func (b *Board) Do(ms []Move) {
 	for _, m := range ms {
 		b.jobs <- func() {

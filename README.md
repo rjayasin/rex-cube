@@ -33,7 +33,6 @@ With the mouse:
 - Drag to turn the 3D view.
 - Double-click a face, on the 3D cube or the unfolded one, to show it in the grid. This
   also resets the view.
-- Click a sticker on the front face to go to its pane.
 
 In the grid's panes, every key goes to the terminal.
 
@@ -214,7 +213,8 @@ full detail.
 The panel asks for the mouse position in pixels (mode 1016), so that the view follows a drag
 in small steps. If the terminal doesn't support that, it gets whole characters.
 
-To find the sticker under the mouse, a click uses the same ray calculation as the renderer.
+To find the face under the mouse, a double-click uses the same ray calculation as the
+renderer.
 
 ### The unfolded cube (`net.go`)
 

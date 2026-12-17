@@ -122,14 +122,6 @@ func (s *Scene) Rate() string {
 	return s.rate
 }
 
-// Pick returns the sticker at a pixel, or -1, and the side of the cube there.
-func (s *Scene) Pick(x, y int) (id int, side Vec) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cols, rows := s.size.viewport()
-	return s.pose.Pick(float64(x)+0.5, float64(y)+0.5, cols*s.size.CellW, rows*s.size.CellH)
-}
-
 // FaceAt returns the face at a pixel, on the 3D cube or the unfolded one, or -1.
 // Like the number keys, it names a face by its center.
 func (s *Scene) FaceAt(x, y int) int {
@@ -145,9 +137,11 @@ func (s *Scene) FaceAt(x, y int) int {
 		}
 		return -1
 	}
-	_, side := s.Pick(x, y) // the lines between the stickers count too
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cols, rows := size.viewport()
+	// The lines between the stickers count too.
+	_, side := s.pose.Pick(float64(x)+0.5, float64(y)+0.5, cols*size.CellW, rows*size.CellH)
 	for face := range 6 {
 		if s.pose.Cube[face*9+4].Normal == side {
 			return face

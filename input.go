@@ -143,8 +143,8 @@ const (
 	dragStart   = 6 // pixels that the mouse may move in a click
 )
 
-// mouse turns the view when dragged. A double click on a face shows it in the panes,
-// and a click on a front sticker focuses its pane. The position is in pixels.
+// mouse turns the view when dragged. A double click on a face shows it in the panes.
+// The position is in pixels.
 func (p *Panel) mouse(button, x, y int, press bool) {
 	d := &p.drag
 	switch {
@@ -165,13 +165,8 @@ func (p *Panel) mouse(button, x, y int, press bool) {
 		if face >= 0 && face == d.face && time.Since(d.clicked) < doubleClick {
 			d.clicked = time.Time{}
 			p.board.ShowFace(face)
-		} else {
-			d.clicked, d.face = time.Now(), face
+			return
 		}
-		// After a double click too, if that face is in front already: the click gave the
-		// focus to this panel.
-		if id, side := p.scene.Pick(x, y); id >= 0 && side == axisF {
-			p.board.FocusSticker(id)
-		}
+		d.clicked, d.face = time.Now(), face
 	}
 }
