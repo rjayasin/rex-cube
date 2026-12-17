@@ -62,6 +62,7 @@ type quad struct {
 	center, right, up, normal vec3
 	half                      float64
 	id                        int // the sticker's ID, or -1 for the cube's body
+	side                      Vec // the side of the cube it is on
 	tex                       *Texture
 	color                     RGB
 }
@@ -88,6 +89,7 @@ func (p *Pose) quads() []quad {
 		if p.Move != nil && p.Move.Turning(pos) {
 			m = cam.mul(turning)
 		}
+		q.side = normal
 		q.normal, q.up, q.right = m.apply(normal.f()), m.apply(up.f()), m.apply(up.Cross(normal).f())
 		q.center = m.apply(pos.f().add(normal.f(), out_))
 		q.center[2] -= cameraDistance
@@ -125,19 +127,21 @@ func focalLength(w, h int) float64 {
 	return 0.49 * float64(min(w, h)) * math.Sqrt(cameraDistance*cameraDistance-cubeRadius*cubeRadius) / cubeRadius
 }
 
-// Pick returns the sticker at a pixel, or -1.
-func (p *Pose) Pick(x, y float64, w, h int) int {
+// Pick returns the sticker at a pixel, or -1, and the side of the cube that is
+// there, which is zero beside the cube.
+func (p *Pose) Pick(x, y float64, w, h int) (id int, side Vec) {
 	f := focalLength(w, h)
 	ray := vec3{(x - float64(w)/2) / f, -(y - float64(h)/2) / f, -1}
-	id, nearest := -1, math.Inf(1)
+	id = -1
+	nearest := math.Inf(1)
 	for _, q := range p.quads() {
 		t := q.center.dot(q.normal) / ray.dot(q.normal)
 		hit := vec3{}.add(ray, t).add(q.center, -1)
 		if t > 0 && t < nearest && math.Abs(hit.dot(q.right)) <= q.half && math.Abs(hit.dot(q.up)) <= q.half {
-			id, nearest = q.id, t
+			id, side, nearest = q.id, q.side, t
 		}
 	}
-	return id
+	return id, side
 }
 
 // Render draws p as RGBA on a transparent background.

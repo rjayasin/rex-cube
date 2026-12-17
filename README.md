@@ -27,7 +27,9 @@ Type these in the 3D panel, which has the focus when the cube opens:
 | `0`, `i` | Reset the view, and show the frame rate. |
 | `q` | Quit. |
 
-Drag to look around, and click a front sticker to go to its pane. In the panes
+Drag to look around. Double-click a face, on the 3D cube or the unfolded one, to show
+it in the panes, and click a front sticker to go to its pane. Showing a face also turns
+the view back to the front. In the panes
 themselves, every key goes to the terminal as usual.
 
 Start with `REXCUBE_SPEED=2 ./cube` for turns twice as fast.

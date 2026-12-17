@@ -163,6 +163,8 @@ type Panel struct {
 	drag     struct {
 		on, moved bool
 		x, y      int
+		clicked   time.Time // the last click, to notice a double click
+		face      int       // and the face it was on
 	}
 }
 

@@ -61,7 +61,7 @@ func TestRender(t *testing.T) {
 	pix := p.Render(w, h)
 	for i, id := range p.Cube.Front() {
 		x, y := w/2+(i%3-1)*200, h/2+(i/3-1)*200
-		if got := p.Pick(float64(x), float64(y), w, h); got != id {
+		if got, _ := p.Pick(float64(x), float64(y), w, h); got != id {
 			t.Errorf("square %d is sticker %d, want %d", i, got, id)
 		}
 		if px := pix[(y*w+x)*4:]; px[1] < 100 || px[0] > 20 {

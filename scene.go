@@ -41,6 +41,8 @@ type Scene struct {
 	flat  string // what the net showed when it was last drawn
 
 	flatCols int // the net's width
+
+	netAt struct{ col, pitch int } // the net's first column, and a face's width in pixels
 }
 
 // footer is how many rows are below the 3D cube, for the text and the net.
@@ -100,16 +102,38 @@ func (s *Scene) Rate() string {
 	return s.rate
 }
 
-// Pick returns the sticker under a cell, or -1.
-func (s *Scene) Pick(col, row int) (id int, sticker Sticker) {
+// Pick returns the sticker under a cell, or -1, and the side of the cube there.
+func (s *Scene) Pick(col, row int) (id int, side Vec) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cols, rows := s.size.viewport()
-	id = s.pose.Pick((float64(col)+0.5)*float64(s.size.CellW), (float64(row)+0.5)*float64(s.size.CellH), cols*s.size.CellW, rows*s.size.CellH)
-	if id >= 0 {
-		sticker = s.pose.Cube[id]
+	return s.pose.Pick((float64(col)+0.5)*float64(s.size.CellW), (float64(row)+0.5)*float64(s.size.CellH), cols*s.size.CellW, rows*s.size.CellH)
+}
+
+// FaceAt returns the face under a cell, on the 3D cube or the unfolded one, or -1.
+// Like the number keys, it names a face by its center.
+func (s *Scene) FaceAt(col, row int) int {
+	s.mu.Lock()
+	size, net := s.size, s.netAt
+	s.mu.Unlock()
+	if top := size.Rows - size.footer(); row >= top {
+		x, y := (col-net.col)*size.CellW+size.CellW/2, (row-top)*size.CellH+size.CellH/2
+		for face, at := range netPlace {
+			if net.pitch > 0 && x >= 0 && at == [2]int{x / net.pitch, y / net.pitch} {
+				return face
+			}
+		}
+		return -1
 	}
-	return id, sticker
+	_, side := s.Pick(col, row) // the lines between the stickers count too
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for face := range 6 {
+		if s.pose.Cube[face*9+4].Normal == side {
+			return face
+		}
+	}
+	return -1
 }
 
 // Visible reports which stickers can be seen now.
@@ -303,6 +327,11 @@ func (s *Scene) drawNet(out *bytes.Buffer, c *Cube, size Size) int {
 	}
 	col := min(hintColumns, max(0, size.Columns-s.flatCols))
 	if pix != nil {
+		s.mu.Lock()
+		s.netAt.col, s.netAt.pitch = col, w/4
+		s.mu.Unlock()
+	}
+	if pix != nil {
 		// Fill whole cells, so that the squares stay square.
 		full := make([]uint8, s.flatCols*size.CellW*rows*size.CellH*4)
 		for y := range len(pix) / (w * 4) {
@@ -334,8 +363,8 @@ func (s *Scene) drawText(out *bytes.Buffer, size Size, columns int) {
 	lines := [5]string{
 		status,
 		"r l u d f b turn · shift reverses · arrows turn the whole cube",
-		"/ type moves · ⌫ undo · space full view · drag to look around",
-		"1–6 show a face · ? scramble · = solve · o upright · q quit",
+		"/ type moves · ⌫ undo · o upright · space zoom · drag to look",
+		"1–6 or double-click a face · ? scramble · = solve · q quit",
 		message,
 	}
 	first := size.Rows - size.footer() + (size.footer()-len(lines))/2

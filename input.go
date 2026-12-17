@@ -90,7 +90,7 @@ func (p *Panel) key(c byte) {
 	case '=':
 		p.board.Solve()
 	case '1', '2', '3', '4', '5', '6':
-		p.board.ShowFace(int(c - '1'))
+		p.showFace(int(c - '1'))
 	case '0':
 		p.scene.ResetView()
 	case 'o':
@@ -119,6 +119,13 @@ func (p *Panel) key(c byte) {
 	}
 }
 
+// showFace puts a face in the panes, and turns the view back to where the front of
+// the cube can be seen, however it was dragged.
+func (p *Panel) showFace(face int) {
+	p.scene.ResetView()
+	p.board.ShowFace(face)
+}
+
 // askQuit quits, but asks for a second press if programs would be ended.
 func (p *Panel) askQuit() {
 	if time.Since(p.quitting) > 5*time.Second {
@@ -131,7 +138,10 @@ func (p *Panel) askQuit() {
 	p.quit <- syscall.SIGTERM
 }
 
-// mouse turns the view when dragged. A click on a front sticker focuses its pane.
+const doubleClick = 400 * time.Millisecond
+
+// mouse turns the view when dragged. A double click on a face shows it in the panes,
+// and a click on a front sticker focuses its pane.
 func (p *Panel) mouse(button, x, y int, press bool) {
 	d := &p.drag
 	switch {
@@ -145,7 +155,14 @@ func (p *Panel) mouse(button, x, y int, press bool) {
 		if d.moved {
 			return
 		}
-		if id, s := p.scene.Pick(x, y); id >= 0 && s.Normal == axisF {
+		face := p.scene.FaceAt(x, y)
+		if face >= 0 && face == d.face && time.Since(d.clicked) < doubleClick {
+			d.clicked = time.Time{}
+			p.showFace(face)
+			return
+		}
+		d.clicked, d.face = time.Now(), face
+		if id, side := p.scene.Pick(x, y); id >= 0 && side == axisF {
 			p.board.FocusSticker(id)
 		}
 	}
