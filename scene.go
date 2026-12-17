@@ -94,12 +94,14 @@ func (s *Scene) Settle(c Cube) {
 	s.update(func() { s.pose.Move, s.pose.Cube, s.solved = nil, c, c.Solved() })
 }
 
+const dragSpeed = 0.006 // radians for each pixel that the mouse is dragged
+
 // Orbit turns the view by a number of pixels, as dragged.
 func (s *Scene) Orbit(dx, dy int) {
 	s.update(func() {
 		c := &s.camera
-		c.Yaw += float64(dx) * 0.008
-		c.Pitch = min(max(c.Pitch+float64(dy)*0.008, -1.5), 1.5)
+		c.Yaw += float64(dx) * dragSpeed
+		c.Pitch = min(max(c.Pitch+float64(dy)*dragSpeed, -1.5), 1.5)
 	})
 }
 
