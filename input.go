@@ -1,10 +1,10 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -37,16 +37,19 @@ func (p *Panel) input() {
 			}
 			// Arrows turn the whole cube the way they point.
 			if m := map[byte]string{'A': "x", 'B': "x'", 'C': "y'", 'D': "y"}[final]; m != "" {
-				p.do("move", m)
+				p.move(m)
 			}
 		}
 	}
 }
 
-func (p *Panel) do(cmd, arg string) {
-	if _, err := p.command(cmd, arg); err != nil {
+func (p *Panel) move(moves string) {
+	ms, err := ParseMoves(moves)
+	if err != nil {
 		p.scene.Say(err.Error())
+		return
 	}
+	p.board.Do(ms)
 }
 
 func (p *Panel) key(c byte) {
@@ -57,7 +60,7 @@ func (p *Panel) key(c byte) {
 			p.prompt = nil
 			p.scene.Say("")
 			if strings.TrimSpace(moves) != "" {
-				p.do("move", moves)
+				p.move(moves)
 			}
 			return
 		case c == 0x1b || c == 3:
@@ -77,17 +80,21 @@ func (p *Panel) key(c byte) {
 		p.prompt = []byte("/")
 		p.scene.Say("/▏")
 	case 0x7f:
-		p.do("undo", "")
+		p.board.Undo()
 	case ' ':
-		p.do("view", "")
+		if err := p.board.ToggleView(); err != nil {
+			p.scene.Say(err.Error())
+		}
 	case '?':
-		p.do("scramble", "")
+		p.board.Do(Scramble(20))
 	case '=':
-		p.do("solve", "")
+		p.board.Solve()
 	case '0':
 		p.scene.ResetView()
 	case 'o':
 		p.scene.update(func() { p.scene.pose.Upright = !p.scene.pose.Upright })
+	case 'i':
+		p.scene.Say(p.scene.Rate())
 	case 'q', 3:
 		p.askQuit()
 	default:
@@ -100,25 +107,24 @@ func (p *Panel) key(c byte) {
 			if c >= 'A' && c <= 'Z' {
 				name += "'"
 			}
-			p.do("move", name)
+			p.move(name)
 		}
 	}
 }
 
 // askQuit quits, but asks for a second press if programs would be ended.
 func (p *Panel) askQuit() {
-	if time.Since(p.quitting) < 5*time.Second {
-		p.do("quit!", "")
-		return
+	if time.Since(p.quitting) > 5*time.Second {
+		if busy := busyPrograms(p.board.rex, p.board.blocks()); len(busy) > 0 {
+			p.quitting = time.Now()
+			p.scene.Say("still running: " + strings.Join(busy, ", ") + " — press q again to end them")
+			return
+		}
 	}
-	if _, err := p.command("quit", ""); errors.Is(err, errBusy) {
-		p.quitting = time.Now()
-		p.scene.Say(err.Error() + " — press q again to end them")
-	}
+	p.quit <- syscall.SIGTERM
 }
 
-// mouse turns the view when dragged. A click on a front sticker focuses its
-// pane, and a click on another face brings that face to the front.
+// mouse turns the view when dragged. A click on a front sticker focuses its pane.
 func (p *Panel) mouse(button, x, y int, press bool) {
 	d := &p.drag
 	switch {
@@ -132,14 +138,8 @@ func (p *Panel) mouse(button, x, y int, press bool) {
 		if d.moved {
 			return
 		}
-		id, s := p.scene.Pick(x, y)
-		if id < 0 {
-			return
-		}
-		if s.Normal == axisF {
+		if id, s := p.scene.Pick(x, y); id >= 0 && s.Normal == axisF {
 			p.board.jobs <- func() { p.board.focus(p.board.block(id)) }
-			return
 		}
-		p.do("move", map[Vec]string{axisR: "y", axisR.Neg(): "y'", axisU: "x'", axisU.Neg(): "x", axisF.Neg(): "y2"}[s.Normal])
 	}
 }

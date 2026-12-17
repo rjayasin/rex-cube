@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -21,15 +20,10 @@ import (
 
 const usage = `usage: cube [command]
 
-  start           open the cube in a new tab (the default)
-  move MOVES      turn it, as in: cube move "R U2 F'"
-  undo            take back the last move
-  scramble        make 20 random moves
-  solve           undo every move
-  view            switch the 3D view between the side panel and the whole tab
-  square          make the panes square again
-  fps             say how smoothly the last motion was drawn
-  stop [-f]       close the cube and restore Rex (-f: even if programs are running)
+  start       open the cube in a new tab (the default)
+  stop [-f]   close it (-f: even if programs are running in it)
+
+Everything else is done with keys in the cube's 3D panel.
 `
 
 func main() {
@@ -45,12 +39,6 @@ func main() {
 		err = panel(rest)
 	case "guard": // what panel runs to clean up after itself
 		err = guard(rest)
-	case "send": // what keys.lua runs
-		err = send(strings.Join(rest, " "))
-	case "move":
-		err = send("move " + strings.Join(rest, " "))
-	case "undo", "scramble", "solve", "view", "square", "fps", "state":
-		err = send(cmd)
 	case "stop":
 		err = stop(len(rest) > 0 && rest[0] == "-f")
 	default:
@@ -61,21 +49,13 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		if errors.Is(err, errBusy) {
-			os.Exit(3)
-		}
 		os.Exit(1)
 	}
 }
 
-var (
-	errBusy       = errors.New("still running")
-	errNotRunning = errors.New("the cube isn't running; start it with ./cube")
-)
-
 func start() error {
-	if send("ping") == nil {
-		return errors.New("the cube is already running; stop it with ./cube stop")
+	if old, err := LoadState(); err == nil && old.Running() {
+		return errors.New("the cube is already open; close it with ./cube stop")
 	}
 	if err := finishRestore(); err != nil {
 		return err
@@ -115,8 +95,8 @@ func start() error {
 	}
 	for range 50 {
 		time.Sleep(100 * time.Millisecond)
-		if send("ping") == nil {
-			fmt.Println("The cube is in a new tab. Press ctrl+cmd+r there, then r, u, f… to turn it.\nQuit with q in the 3D panel, or ./cube stop.")
+		if st, err := LoadState(); err == nil && st.Running() {
+			fmt.Println("The cube is in a new tab. In its 3D panel, press r, u, f… to turn it, or q to quit.")
 			return nil
 		}
 	}
@@ -124,16 +104,28 @@ func start() error {
 }
 
 func stop(force bool) error {
-	cmd := "quit"
-	if force {
-		cmd = "quit!"
-	}
-	err := send(cmd)
-	if errors.Is(err, errBusy) {
-		return fmt.Errorf("%w (use ./cube stop -f to end them)", err)
-	}
-	if _, e := os.Stat(statePath()); err != nil && os.IsNotExist(e) {
+	st, err := LoadState()
+	if os.IsNotExist(err) {
+		return errors.New("the cube isn't open")
+	} else if err != nil {
 		return err
+	}
+	if st.Running() {
+		if !force {
+			os.Setenv("REX_SERVER", st.Server)
+			rex, err := Dial(st.Rex, st.Session)
+			if err != nil {
+				return err
+			}
+			busy := busyPrograms(rex, st.Blocks)
+			rex.Close()
+			if len(busy) > 0 {
+				return fmt.Errorf("still running: %s (use ./cube stop -f to end them)", strings.Join(busy, ", "))
+			}
+		}
+		if err := syscall.Kill(st.PID, syscall.SIGTERM); err != nil {
+			return err
+		}
 	}
 	return finishRestore()
 }
@@ -152,30 +144,6 @@ func finishRestore() error {
 		return err
 	}
 	return s.Restore()
-}
-
-// send passes a command to the running cube and prints its answer.
-func send(cmd string) error {
-	c, err := net.Dial("unix", socketPath())
-	if err != nil {
-		return errNotRunning
-	}
-	defer c.Close()
-	fmt.Fprintln(c, cmd)
-	b, err := io.ReadAll(c)
-	status, text, _ := strings.Cut(string(b), " ")
-	text = strings.TrimSpace(text)
-	switch {
-	case err != nil:
-		return err
-	case status == "busy":
-		return fmt.Errorf("%w: %s", errBusy, text)
-	case status != "ok":
-		return errors.New(text)
-	case text != "":
-		fmt.Println(text)
-	}
-	return nil
 }
 
 // Panel is the running program: the side panel of the cube's tab.
@@ -247,18 +215,6 @@ func panel(a []string) error {
 	}
 	p := &Panel{board: board, scene: scene, quit: quit}
 
-	os.Remove(socketPath())
-	l, err := net.Listen("unix", socketPath())
-	if err != nil {
-		return err
-	}
-	go p.serve(l)
-	if self, err := os.Executable(); err != nil {
-		scene.Say(err.Error())
-	} else if err := st.InstallKeys(self); err != nil {
-		scene.Say("no keyboard shortcuts: " + err.Error())
-	}
-
 	board.jobs <- func() { board.Start(size) }
 	go board.Run()
 	go scene.Run()
@@ -314,92 +270,6 @@ func guard(a []string) error {
 		return err
 	}
 	return s.Restore()
-}
-
-func (p *Panel) serve(l net.Listener) {
-	for {
-		c, err := l.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			defer c.Close()
-			line, _ := io.ReadAll(io.LimitReader(&lineReader{c: c}, 64<<10))
-			cmd, arg, _ := strings.Cut(strings.TrimSpace(string(line)), " ")
-			reply, err := p.command(cmd, arg)
-			switch {
-			case errors.Is(err, errBusy):
-				fmt.Fprintln(c, "busy", strings.TrimPrefix(err.Error(), errBusy.Error()+": "))
-			case err != nil:
-				fmt.Fprintln(c, "error", err)
-			default:
-				fmt.Fprintln(c, "ok", reply)
-			}
-		}()
-	}
-}
-
-// lineReader reads up to the first newline.
-type lineReader struct {
-	c    net.Conn
-	done bool
-}
-
-func (r *lineReader) Read(b []byte) (int, error) {
-	if r.done {
-		return 0, io.EOF
-	}
-	n, err := r.c.Read(b)
-	r.done = strings.Contains(string(b[:n]), "\n")
-	return n, err
-}
-
-func (p *Panel) command(cmd, arg string) (string, error) {
-	b := p.board
-	switch cmd {
-	case "ping":
-	case "move":
-		ms, err := ParseMoves(arg)
-		if err != nil {
-			return "", err
-		}
-		b.Do(ms)
-	case "undo":
-		b.Undo()
-	case "scramble":
-		b.Do(Scramble(20))
-	case "solve":
-		b.Solve()
-	case "view":
-		return "", b.ToggleView()
-	case "square":
-		b.jobs <- func() { b.Square() }
-	case "fps":
-		p.scene.mu.Lock()
-		defer p.scene.mu.Unlock()
-		return p.scene.rate, nil
-	case "state": // for tests: the front face once every move so far is done
-		done := make(chan string)
-		b.jobs <- func() {
-			s := ""
-			for _, id := range b.cube.Front() {
-				s += fmt.Sprintf("%c%d ", faceNames[id/9], id%9+1)
-			}
-			done <- s
-		}
-		return <-done, nil
-	case "quit":
-		if busy := b.Busy(); len(busy) > 0 {
-			return "", fmt.Errorf("%w: %s", errBusy, strings.Join(busy, ", "))
-		}
-		fallthrough
-	case "quit!":
-		// Let the answer reach the caller first, because this ends the process.
-		time.AfterFunc(50*time.Millisecond, func() { p.quit <- syscall.SIGTERM })
-	default:
-		return "", fmt.Errorf("unknown command %q", cmd)
-	}
-	return "", nil
 }
 
 func (p *Panel) watchSize() {

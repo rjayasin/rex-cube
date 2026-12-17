@@ -32,10 +32,11 @@ type Scene struct {
 	size     Size
 	camera   Camera    // where the view is headed; pose.Camera glides there
 	moved    time.Time // when something last moved
-	rate     string    // how the last motion went, for `cube fps`
+	rate     string    // how the last motion went, for the i key
 
 	wake  chan struct{}
-	image int // the Kitty image ID now showing
+	image int  // the Kitty image ID now showing
+	drawn Size // the panel's size when it was last drawn
 }
 
 const textRows = 4
@@ -84,6 +85,13 @@ func (s *Scene) Orbit(dx, dy int) {
 // viewport is the cube's area, in cells.
 func (s Size) viewport() (cols, rows int) {
 	return max(1, s.Columns), max(1, s.Rows-textRows)
+}
+
+// Rate says how smoothly the last motion was drawn.
+func (s *Scene) Rate() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rate
 }
 
 // Pick returns the sticker under a cell, or -1.
@@ -243,6 +251,12 @@ func (s *Scene) draw(p *Pose, size Size, limit float64) {
 
 	var out bytes.Buffer
 	out.WriteString("\x1b[?2026h\x1b[H") // show the whole frame at once
+	if size != s.drawn {
+		// The text below the cube moves with the panel's bottom edge, and the cube's
+		// background is transparent, so erase what was drawn at the old size.
+		out.WriteString("\x1b[0m\x1b[2J")
+		s.drawn = size
+	}
 	next := 3 - s.image
 	head := fmt.Sprintf("a=T,f=32,o=z,s=%d,v=%d,i=%d,p=1,c=%d,r=%d,C=1,q=2,", w, h, next, cols, rows)
 	for data != "" {
@@ -275,9 +289,9 @@ func (s *Scene) drawText(out *bytes.Buffer, size Size) {
 		status = "…" + status[len(status)-size.Columns+1:]
 	}
 	hints := [3]string{
-		"r l u d f b turn · shift: reverse · arrows: whole cube",
+		"r l u d f b turn · shift reverses · arrows turn the whole cube",
 		"/ type moves · ⌫ undo · space full view · drag to look around",
-		"q quit · ⌃⌘R turns from any pane · ? scramble · = solve",
+		"q quit · ? scramble · = solve · o upright text · 0 reset view",
 	}
 	if s.message != "" && time.Now().Before(s.expires) {
 		hints[0] = "\x1b[0;1m" + s.message

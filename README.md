@@ -5,61 +5,59 @@ of them, the front face, are tiled 3x3. The rest keep running out of sight until
 a turn brings them round. A panel beside them, or below them in a tall window,
 shows the whole cube in 3D with every terminal's live contents on it.
 
-    ./cube                  # open the cube in a new tab (needs Go, to build)
-    ./cube move "R U2 F'"   # turn it from any shell
-    ./cube stop             # close it and restore Rex
+    ./cube          # open the cube in a new tab (needs Go, to build)
+    ./cube stop     # close it
 
-## Turning it
+## Keys
 
-| Where | How |
+Type these in the 3D panel, which has the focus when the cube opens:
+
+| Key | What it does |
 | --- | --- |
-| Any pane | `ctrl+cmd+r` enters cube mode. `r l u d f b m e s x y z` turn, shift reverses, arrows turn the whole cube, `enter` asks for a sequence, `space` shows the full 3D view, `backspace` undoes, `escape` leaves. |
-| 3D panel | The same letters, plus `/` to type a sequence, `?` scramble, `=` solve, `o` upright text, `0` reset the view, `q` quit. Drag to look around. Click a front sticker to focus its pane, or another face to bring it to the front. |
-| Command palette | Search for "Cube". |
-| CLI | `./cube move`, `undo`, `scramble`, `solve`, `view`, `square`, or `rex do cube_move moves="R U"`. |
+| `r` `l` `u` `d` `f` `b` | Turn a face. Shift reverses it. |
+| `m` `e` `s` | Turn a middle layer. |
+| arrows, or `x` `y` `z` | Turn the whole cube. |
+| `/` | Type a sequence, such as `R U2 F'`. A lowercase `r` or `Rw` is a wide turn here. |
+| backspace | Undo. |
+| `?` and `=` | Scramble, and solve. |
+| space | Switch the 3D view between its panel and the whole tab. |
+| `0`, `o`, `i` | Reset the view, keep text upright, and show the frame rate. |
+| `q` | Quit. |
 
-Typed sequences use standard notation, where a lowercase `r` or `Rw` is a wide turn.
+Drag to look around, and click a front sticker to go to its pane. In the panes
+themselves, every key goes to the terminal as usual.
+
 Start with `REXCUBE_SPEED=2 ./cube` for turns twice as fast.
 
-## What it changes, and restoring it
-
-Keys and palette entries have to come from `init.lua`, so while the cube is open
-that file has one extra line, marked `added by rexcube`. A separate guard process
-waits for the panel to end for any reason (quit, closed tab, crash, `kill -9`),
-then removes the line, closes the 54 terminals and reloads the config. If the
-guard is killed too, `./cube stop` does the same.
-
-Quitting ends whatever runs in the cube. It asks first if that is more than idle
-shells. Closing the tab doesn't ask.
+rexcube doesn't change your Rex settings. Quitting closes its tab and ends
+whatever is running in it, and asks first if that is more than idle shells.
+Closing the tab doesn't ask.
 
 ## How it works
 
 ### The pieces
 
-![Moves go to the Board, which animates the 3D Scene and swaps panes in Rex. The Scene reads the terminals back, and the Guard restores Rex at the end.](docs/how-it-works.svg)
+![./cube opens a tab running the panel. Moves typed there go to the Board, which animates the 3D Scene and swaps panes in Rex. The Scene reads the terminals back, and the Guard closes everything at the end.](docs/how-it-works.svg)
 
 The diagram shows the cube just after `R`:
 
-1. **A move arrives.** Cube mode and the palette ([`keys.lua`](keys.lua)) and the
-   CLI ([`main.go`](main.go)) send it over a socket. The 3D panel reads its own keys
-   and mouse ([`input.go`](input.go)).
-2. **The 3D cube starts turning** ([`scene.go`](scene.go), [`render.go`](render.go)).
-3. **Three panes are swapped** at the same time ([`board.go`](board.go)). `R` brings in
+1. **The cube opens.** [`cube`](cube) builds the program and runs `rexcube start`
+   ([`main.go`](main.go)), which opens a tab running `rexcube panel`.
+2. **You type a move** in the panel ([`input.go`](input.go)).
+3. **The 3D cube starts turning** ([`scene.go`](scene.go), [`render.go`](render.go)).
+4. **Three panes are swapped** at the same time ([`board.go`](board.go)). `R` brings in
    yellow from the bottom face, and green leaves for the top.
-4. **The 3D cube stays live** by reading the terminals' screens all the while
+5. **The 3D cube stays live** by reading the terminals' screens all the while
    ([`screen.go`](screen.go)).
-5. **Rex is put back** once the panel ends ([`state.go`](state.go)).
+6. **Everything is closed** once the panel ends ([`state.go`](state.go)).
 
-`./cube` builds the program, opens a tab and runs `rexcube panel` in it. The
-panel is the whole program: it holds the cube's state, rearranges the panes and
-draws the 3D view. Everything else sends it one-line commands over a socket in
-`~/.local/state/rexcube` (or under `$XDG_STATE_HOME`).
-
-The panel talks to Rex through `bridge.lua`, a script that `rex do` keeps running.
-It reads a JSON request per line and answers each with a line. A call takes well
-under a millisecond that way, where starting `rex` each time takes about 30. The
-panel opens two of these, so that reading screens never delays a turn. It also
-follows `rex events` to notice closed panes and tab changes.
+The panel is the whole program: it holds the cube's state, reads the keys,
+rearranges the panes and draws the 3D view. It talks to Rex through
+[`bridge.lua`](bridge.lua), a script that `rex do` keeps running. The script reads a
+JSON request per line and answers each with a line. A call takes well under a
+millisecond that way, where starting `rex` each time takes about 30. The panel
+opens two of these, so that reading screens never delays a turn. It also follows
+`rex events` to notice closed panes and tab changes.
 
 ### The cube (`cube.go`)
 
@@ -81,28 +79,30 @@ repeated turns of the same layer.
 Every sticker is an ordinary Rex terminal running your shell. The 45 that aren't
 in front are *detached blocks*, which belong to no window but keep running.
 
-Turning `R` brings three new panes into the right column. For each one, the panel:
+Turning `R` brings three new panes into the right column, one after another from the
+bottom, in step with the 3D cube. For each one, the panel:
 
-1. Takes ownership of the new and old blocks (`session.own_block`) and gives the
-   new one the old one's size. A terminal follows its owner's size, so neither
-   shell has to redraw while its pane is squeezed during the turn.
-2. Puts the new block in a split with the old one (`session.move_block`), on the
-   side it comes from. For `R` that is below, because the column moves up.
-3. Detaches the old block (`session.detach_block`), which closes the split. The
-   new pane is now exactly where the old one was.
-4. Gives up the new block (`session.disown_block`), so the app sizes it again.
+1. Gives the new block the size of the old one (`resize`). It usually has it
+   already, because hidden terminals are resized whenever the panes are.
+2. Puts it in a split with the old block (`session.move_block`).
+3. Detaches the old block at once (`session.detach_block`), which closes the split.
+   The new pane is now exactly where the old one was.
 
-The three start slightly apart, and the Rex app animates each step, which makes
-the column look pushed along. Its animation style is a setting in Rex. `F`
-brings in no new panes, so it uses `session.swap_blocks` instead. If the focused
-pane leaves, the focus goes to the one that takes its place.
+There is no pause between the last two steps, so the app never shows a half-open
+pane. That matters because the app sizes a terminal to fit its pane, even partway
+through an animation. An earlier version let each new pane push the old one out, and
+every shell in the way wrapped its prompt to half the width and back.
+
+`F` brings in no new panes, so it uses `session.swap_blocks`, and the app glides the
+panes to their places. If the focused pane leaves, the focus goes to the one that
+takes its place.
 
 Turns run one at a time from a queue, and speed up when several are waiting. If
 a step fails, say because you moved a pane out of the grid, the panel rebuilds
 the grid from scratch. If a shell exits, its sticker gets a new one.
 
 The window is divided to make the panes square, using their sizes in pixels, and
-again when the window changes size. Dragging a border is left alone.
+again when the window changes size. Dragging the panel's border is left alone.
 
 ### The colors (`theme.go`)
 
@@ -131,30 +131,20 @@ the background, so that red text is readable on the red face.
 
 Frames are drawn only when something changes. Motion runs at 60 frames a second.
 To keep to that, its resolution goes up or down with how long frames are taking,
-and the cube is drawn in full detail once it has been still for a moment. `./cube
-fps` says how the last motion went. The mouse reports whole characters, so the
+and the cube is drawn in full detail once it has been still for a moment. The `i`
+key says how the last motion went. The mouse reports whole characters, so the
 view glides after it rather than jumping.
 
 Clicks use the same geometry: the ray through the mouse finds the sticker.
 
-### The keys (`keys.lua`)
+### Closing it (`state.go`)
 
-Rex loads keys and actions only from `init.lua`, so the panel writes `keys.lua`
-to the state directory, adds a line to `init.lua` that loads it, and reloads the
-config. The line uses `pcall`, so it does nothing if the file is missing. It is
-written through symlinks, for an `init.lua` that lives in a dotfiles repository.
-
-`keys.lua` defines the palette actions and a key mode named `cube`. The mode is
-exclusive, so while it is active no keys reach the terminals.
-
-### Putting Rex back (`state.go`)
-
-Rex can end the panel without warning when its tab closes, so the panel can't be
-trusted to clean up. At the start it saves what it changed to `state.json` and
-starts the guard, a separate process that holds one end of a pipe. When the panel
-ends, the pipe closes, and the guard removes the line from `init.lua`, reloads
-the config, closes the terminals and the tab, and deletes `state.json`. Only that
-line is removed, so any edits you made in the meantime stay.
+Rex can end the panel without warning when its tab closes, which would leave the
+hidden terminals running with nothing to show them. So at the start the panel saves
+the list of terminals to `state.json`, in `~/.local/state/rexcube`, and starts the
+guard, a separate process that holds one end of a pipe. However the panel ends, the
+pipe closes, and the guard closes the terminals and the tab. If the guard is killed
+too, `./cube stop` does the same.
 
 ## Development
 
