@@ -284,3 +284,13 @@ func formatMoves(ms []Move) string {
 	}
 	return strings.Join(s, " ")
 }
+
+// faceTurns leaves out the moves that only turn the whole cube.
+func faceTurns(ms []Move) (out []Move) {
+	for _, m := range ms {
+		if len(m.Layers) < 3 {
+			out = append(out, m)
+		}
+	}
+	return out
+}

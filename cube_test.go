@@ -130,6 +130,13 @@ func TestUnwind(t *testing.T) {
 	}
 }
 
+func TestFaceTurns(t *testing.T) {
+	ms, _ := ParseMoves("R y U2 x' Rw z2 M F'")
+	if got, want := formatMoves(faceTurns(ms)), "R U2 Rw M F'"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestFlow(t *testing.T) {
 	for s, want := range map[string]Vec{"R": {0, 1, 0}, "L": {0, -1, 0}, "U": {-1, 0, 0}, "D'": {-1, 0, 0}, "F": {}} {
 		ms, _ := ParseMoves(s)

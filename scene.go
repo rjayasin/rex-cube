@@ -63,7 +63,8 @@ func (s *Scene) Say(msg string) {
 	time.AfterFunc(6100*time.Millisecond, func() { s.update(func() {}) })
 }
 
-func (s *Scene) Record(h []Move) { s.update(func() { s.history = formatMoves(h) }) }
+// Record shows the moves made so far, apart from turns of the whole cube.
+func (s *Scene) Record(h []Move) { s.update(func() { s.history = formatMoves(faceTurns(h)) }) }
 
 func (s *Scene) Animate(m Move, d time.Duration) {
 	s.update(func() { s.pose.Move, s.pose.Progress, s.started, s.duration = &m, 0, time.Now(), d })
