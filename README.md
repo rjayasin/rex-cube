@@ -238,3 +238,7 @@ the tab. If the guard was also killed, `./cube stop` does this.
 To test changes without using your own Rex server, start a second one with
 `rex server run --listen SOCKET --state-dir DIR --config FILE`. Set `REX_SERVER` to
 `unix://SOCKET` and `XDG_STATE_HOME` to a separate directory.
+
+## License
+
+[MIT](LICENSE)
