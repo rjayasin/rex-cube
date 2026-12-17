@@ -103,10 +103,15 @@ bottom, in step with the 3D cube. For each one, the panel:
 3. Detaches the old block at once (`session.detach_block`), which closes the split.
    The new pane is now exactly where the old one was.
 
-There is no pause between the last two steps, so the app never shows a half-open
-pane. That matters because the app sizes a terminal to fit its pane, even partway
-through an animation. An earlier version let each new pane push the old one out, and
-every shell in the way wrapped its prompt to half the width and back.
+Both panes are open for a moment, and two things keep the app from acting on that:
+
+- **The split is side by side.** The app's *Autobalance splits* setting evens out the
+  splits in line with a new one. The panes of a column are above each other, so if the
+  new one opened below, the app would resize the whole column to fit four panes, and
+  after quick turns it could stay like that.
+- **The panel owns both terminals** (`session.own_block`). A terminal's size follows its
+  owner, and the app would squeeze these two into half a pane, so that their shells
+  wrapped their prompts. The app gets the new one back 0.4 seconds later.
 
 `F` brings in no new panes, so it uses `session.swap_blocks`, and the app glides the
 panes to their places. If the focused pane leaves, the focus goes to the one that
@@ -114,7 +119,8 @@ takes its place.
 
 Turns run one at a time from a queue, and speed up when several are waiting. If
 a step fails, say because you moved a pane out of the grid, the panel rebuilds
-the grid from scratch. If a shell exits, its sticker gets a new one.
+the grid from scratch, and puts the dividers back until the app leaves them alone. The
+same happens if a shell exits, after its sticker gets a new one.
 
 The window is divided to make the panes square, using their sizes in pixels, and
 again when the window changes size. Dragging the panel's border is left alone.

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -36,6 +37,9 @@ type Board struct {
 	history []Move
 	split   Split
 	total   [2]int // the window's size in pixels when its panes were last squared
+
+	holding sync.Mutex
+	held    map[string]*time.Timer // terminals that just arrived, until the app gets them
 
 	mu      sync.Mutex // guards state.Blocks, which Feed reads
 	running sync.Mutex // held while a job runs
@@ -146,8 +150,11 @@ func (b *Board) makeStand() error {
 	})
 }
 
-// tile is the size of a pane.
+// tile is the size of a pane, at rest if possible.
 func (b *Board) tile() Size {
+	if s := b.sizes[4]; s.Columns > 0 {
+		return s
+	}
 	s, _ := b.rex.Size(b.shown[4].block)
 	return s
 }
@@ -213,13 +220,52 @@ func (b *Board) keep(block string, s Size) {
 	b.rex.Call("session.own_block", args{"block_ids": []string{block}, "mode": "take"}, nil)
 }
 
+const settleTime = 400 * time.Millisecond // for the app to lay out and animate panes
+
+// hold gives a terminal that is arriving or leaving a size, and keeps the app from
+// changing it. While one pane replaces another, both are open for a moment, and the
+// app would squeeze their terminals to fit, so that shells wrapped their prompts.
+func (b *Board) hold(block string, s Size) {
+	b.holding.Lock()
+	defer b.holding.Unlock()
+	if t := b.held[block]; t != nil {
+		t.Stop()
+		delete(b.held, block)
+	}
+	b.keep(block, s)
+}
+
+// release lets the app size a terminal again, once its pane has settled.
+func (b *Board) release(block string) {
+	b.holding.Lock()
+	defer b.holding.Unlock()
+	if b.held == nil {
+		b.held = map[string]*time.Timer{}
+	}
+	if t := b.held[block]; t != nil {
+		t.Stop()
+	}
+	var t *time.Timer
+	t = time.AfterFunc(settleTime, func() {
+		b.holding.Lock()
+		defer b.holding.Unlock()
+		if b.held[block] == t { // it hasn't left since
+			delete(b.held, block)
+			b.rex.Call("session.disown_block", args{"block_ids": []string{block}}, nil)
+		}
+	})
+	b.held[block] = t
+}
+
 // prepare gets a sticker ready for a pane of a size, and returns the square. A
 // sticker that is the right way up is shown by its own terminal.
 func (b *Board) prepare(id int, size Size) (square, error) {
 	q := square{id: id, turns: b.turnsOf(id), block: b.block(id)}
 	if q.turns == 0 {
-		fit(b.rex, q.block, size) // so that it arrives already laid out
-		b.rex.Call("session.disown_block", args{"block_ids": []string{q.block}}, nil)
+		if size.Columns > 0 { // not when the cube opens, as the app knows the size first
+			b.hold(q.block, size) // so that it arrives already laid out
+			b.release(q.block)
+		}
 		return q, nil
 	}
 	// A picture fits a pane of about the same size, so leave the terminal alone then.
@@ -234,6 +280,10 @@ func (b *Board) prepare(id int, size Size) (square, error) {
 		if err = b.makeStand(); err == nil {
 			q.block, err = b.stands.Show(id, q.turns, size)
 		}
+	}
+	if err == nil && size.Columns > 0 {
+		b.hold(q.block, size)
+		b.release(q.block)
 	}
 	return q, err
 }
@@ -280,7 +330,61 @@ func (b *Board) arrange(split Split) error {
 		}
 	}
 	b.keepStands()
+	if err == nil {
+		err = b.settle()
+	}
 	return err
+}
+
+// settle puts the dividers of a new grid where they belong, until they stay there.
+// The app's Autobalance setting moves them shortly after each pane opens.
+func (b *Board) settle() error {
+	dividers := [9]struct { // in the order that they are in the layout
+		before, after int // the squares on either side
+		direction     string
+		ratio         float64
+	}{
+		{8, -1, b.split.direction(), b.split.Ratio}, // the panel's
+		{0, 1, "horizontal", 1. / 3}, {0, 3, "vertical", 1. / 3}, {3, 6, "vertical", 1. / 2},
+		{1, 2, "horizontal", 1. / 2}, {1, 4, "vertical", 1. / 3}, {4, 7, "vertical", 1. / 2},
+		{2, 5, "vertical", 1. / 3}, {5, 8, "vertical", 1. / 2},
+	}
+	start := time.Now()
+	for moved := start; time.Since(moved) < 250*time.Millisecond && time.Since(start) < 2*time.Second; time.Sleep(20 * time.Millisecond) {
+		v, err := b.rex.View()
+		if err != nil {
+			return err
+		}
+		win := v.Window(b.state.Window)
+		if win == nil {
+			return fmt.Errorf("the cube's tab is gone")
+		}
+		at := win.Ratios()
+		if len(at) != len(dividers) {
+			return nil // a pane was added or closed, so this isn't the grid any more
+		}
+		for i, d := range dividers {
+			if math.Abs(at[i]-d.ratio) < 0.001 {
+				continue
+			}
+			after := b.state.Panel
+			if d.after >= 0 {
+				after = b.shown[d.after].block
+			}
+			if err := b.divide(b.shown[d.before].block, after, d.direction, d.ratio); err != nil {
+				return err
+			}
+			moved = time.Now()
+		}
+	}
+	return nil
+}
+
+// divide moves the divider between two panes.
+func (b *Board) divide(before, after, direction string, ratio float64) error {
+	return b.rex.Call("session.resize_pane", args{
+		"before_block_id": before, "after_block_id": after, "direction": direction, "ratio": ratio,
+	}, nil)
 }
 
 func (b *Board) keepStands() {
@@ -342,10 +446,7 @@ func (b *Board) Square() error {
 	}
 	b.split = split
 	// Any pane beside the panel's border will do: the last one always is.
-	return b.rex.Call("session.resize_pane", args{
-		"direction": split.direction(), "ratio": split.Ratio,
-		"before_block_id": b.shown[8].block, "after_block_id": b.state.Panel,
-	}, nil)
+	return b.divide(b.shown[8].block, b.state.Panel, split.direction(), split.Ratio)
 }
 
 // Resized squares the panes again if the whole window changed size, but leaves
@@ -433,8 +534,7 @@ func (b *Board) pace(left int) float64 {
 func (b *Board) follow(flow Vec, start time.Time, d time.Duration) {
 	if err := b.swap(flow, start, d); err != nil {
 		b.view.Say("rearranging panes: " + err.Error())
-		w, h := b.windowSize()
-		if err := b.arrange(splitFor(w, h)); err != nil {
+		if err := b.arrange(b.split); err != nil {
 			b.view.Say("couldn't rearrange the panes: " + err.Error())
 		}
 	}
@@ -464,6 +564,10 @@ func (b *Board) swap(flow Vec, start time.Time, d time.Duration) error {
 	// replaces, and that one leaves at once. The app then only ever sees a full-size
 	// pane. If it saw a half-open one, it would size the terminal to match, and the
 	// shell would wrap its prompt to fit.
+	//
+	// It has to open to the side. The app's Autobalance setting evens out the splits
+	// in line with a new one. The panes of a column are above each other, so a pane
+	// that opened below would have the whole column resized to fit four.
 	focused := win.Focused
 	replace := func(i, id int) error {
 		old := b.shown[i]
@@ -476,7 +580,8 @@ func (b *Board) swap(flow Vec, start time.Time, d time.Duration) error {
 			return err
 		}
 		if q.block != old.block {
-			if err := b.place(q.block, old.block, "vertical", "after", 0.5); err != nil {
+			b.hold(old.block, size)
+			if err := b.place(q.block, old.block, "horizontal", "after", 0.5); err != nil {
 				return err
 			}
 			if focused == old.block && v.Active == win.ID { // keep the focus in this square
@@ -631,11 +736,7 @@ func (b *Board) Closed(block string) {
 		}
 		at := slices.IndexFunc(b.shown[:], func(q square) bool { return q.block == block })
 		if id := slices.Index(b.blocks(), block); id >= 0 {
-			size := b.tile()
-			if size.Columns == 0 {
-				size, _ = b.rex.Size(b.shown[0].block)
-			}
-			if err := b.spawn(id, size); err != nil {
+			if err := b.spawn(id, b.tile()); err != nil {
 				b.view.Say("couldn't replace a terminal: " + err.Error())
 				return
 			}
@@ -645,8 +746,7 @@ func (b *Board) Closed(block string) {
 			}
 		}
 		if at >= 0 {
-			w, h := b.windowSize()
-			b.arrange(splitFor(w, h))
+			b.arrange(b.split) // the window can't be measured while a pane is missing
 			b.focus(b.shown[at].block)
 		}
 	}

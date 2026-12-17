@@ -152,7 +152,10 @@ func (r *Rex) Size(block string) (s Size, err error) {
 type node struct {
 	BlockID string `json:"block_id"`
 	Rect    [4]float64
-	Split   *struct{ Before, After node }
+	Split   *struct {
+		Ratio         float64
+		Before, After node
+	}
 }
 
 func (n node) walk(fn func(node)) {
@@ -183,6 +186,24 @@ func (w *Window) Tiled() map[string][4]float64 {
 		}
 	}
 	return at
+}
+
+// Ratios returns where each divider in the window's layout is, outer ones first.
+func (w *Window) Ratios() (ratios []float64) {
+	var walk func(node)
+	walk = func(n node) {
+		if n.Split != nil {
+			ratios = append(ratios, n.Split.Ratio)
+			walk(n.Split.Before)
+			walk(n.Split.After)
+		}
+	}
+	for _, l := range w.Layers {
+		if l.Kind == "tiled" {
+			walk(l.Layout)
+		}
+	}
+	return ratios
 }
 
 type View struct {
