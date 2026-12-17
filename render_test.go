@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/png"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -177,4 +179,55 @@ func BenchmarkRender(b *testing.B) {
 	for b.Loop() {
 		p.Render(640, 640)
 	}
+}
+
+// TestCanvas checks that drawing only what changed gives the same picture as drawing
+// everything.
+func TestCanvas(t *testing.T) {
+	p, other := testPose(t), testPose(t)
+	var c Canvas
+	if !c.Draw(p, 500, 400) || !bytes.Equal(c.pix, p.Render(500, 400)) {
+		t.Fatal("the first picture is wrong")
+	}
+	if c.Draw(p, 500, 400) {
+		t.Error("drew again though nothing changed")
+	}
+	for round := range 3 {
+		for id := round; id < 54; id += 4 {
+			p.Textures[id] = other.Textures[(id+9*round+9)%54]
+		}
+		if !c.Draw(p, 500, 400) || !bytes.Equal(c.pix, p.Render(500, 400)) {
+			t.Errorf("round %d: the picture differs", round)
+		}
+	}
+	p.Camera.Yaw += 0.3
+	if !c.Draw(p, 500, 400) || !bytes.Equal(c.pix, p.Render(500, 400)) {
+		t.Error("the picture is wrong after the view moved")
+	}
+}
+
+func BenchmarkLive(b *testing.B) {
+	p, other := testPose(b), testPose(b)
+	var c Canvas
+	c.Draw(p, 1400, 1800)
+	b.Run("half", func(b *testing.B) {
+		for n := 0; b.Loop(); n++ {
+			for id := 0; id < 54; id += 2 {
+				p.Textures[id] = other.Textures[(id+n)%54]
+			}
+			c.Draw(p, 1400, 1800)
+		}
+	})
+	b.Run("all", func(b *testing.B) {
+		for b.Loop() {
+			p.Render(1400, 1800)
+		}
+	})
+	b.Run("text", func(b *testing.B) {
+		g, _ := NewGlyphs(8, 16)
+		text := strings.Repeat("\x1b[38;5;2mthe quick brown fox \x1b[0mjumps over the lazy dog, twice.\r\n", 23)
+		for b.Loop() {
+			newTexture(g.Draw(parseScreen(text, 50, 23, 0, &themes[0]), 50, 23, Cursor{}, &themes[0]))
+		}
+	})
 }

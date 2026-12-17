@@ -161,16 +161,17 @@ the background, so that red text is readable on the red face.
 
 ### The 3D view (`scene.go`, `screen.go`, `render.go`)
 
-1. **Read.** Each terminal's text and colors come from the `format` method: four
-   times a second for stickers in view, every three seconds for the others, and
-   not at all while another tab is showing. Long scrollbacks are read less often,
-   and only from the end.
+1. **Read.** Each terminal's text and colors come from the `format` method. Rex doesn't
+   tell when a screen changes, so the panel keeps asking: about 15 times a second for a
+   sticker in view that keeps changing, 8 when nothing happens in it, at most 5 while the
+   cube moves, every three seconds for the stickers out of view, and not at all while
+   another tab is showing. Long scrollbacks are read less often, and only from the end.
 2. **Draw the text.** If a screen changed, its characters are drawn into an image
    with Menlo (or Go Mono, with other fonts for what those lack), and smaller copies
-   are made for smooth shrinking.
+   are made for smooth shrinking. Several screens are drawn at once.
 3. **Draw the cube.** A software renderer finds where each pixel's ray meets each
    square's plane, which gives exact perspective. It splits the image across the
-   CPU's cores.
+   CPU's cores. While the cube is still, only the stickers that changed are drawn again.
 4. **Show it.** The frame is compressed, also on every core, and sent with the
    Kitty graphics protocol. Each frame is a new image that replaces the last one inside a
    synchronized update, so it doesn't flicker.

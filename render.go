@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 )
 
@@ -199,25 +200,64 @@ func (p *Pose) Pick(x, y float64, w, h int) (id int, side Vec) {
 // Render draws p as RGBA on a transparent background.
 func (p *Pose) Render(w, h int) []uint8 {
 	pix := make([]uint8, w*h*4)
-	depth := make([]float32, w*h) // 1/distance, so 0 is infinitely far
-	quads := p.quads()
-	var wg sync.WaitGroup
-	n := runtime.NumCPU()
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for _, q := range quads {
-				q.draw(pix, depth, w, h, h*i/n, h*(i+1)/n)
-			}
-		}()
-	}
-	wg.Wait()
+	drawQuads(p.quads(), pix, pix, make([]float32, w*h), w, h)
 	return pix
 }
 
+// drawQuads draws squares on pix, with a share of the rows for each core. Their
+// smooth edges blend with under. depth holds 1/distance, so 0 is infinitely far.
+func drawQuads(quads []quad, pix, under []uint8, depth []float32, w, h int) {
+	var wg sync.WaitGroup
+	n := runtime.NumCPU()
+	for i := range n {
+		wg.Go(func() {
+			for _, q := range quads {
+				q.draw(pix, under, depth, w, h, h*i/n, h*(i+1)/n)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// Canvas holds a picture of the cube at rest. When only some terminals' contents have
+// changed, it draws just their stickers again.
+type Canvas struct {
+	pix   []uint8
+	body  []uint8 // the same without the stickers
+	depth []float32
+	w, h  int
+	pose  Pose // what pix shows
+}
+
+// Draw brings the picture up to date with p, which isn't turning, and reports whether
+// that changed it.
+func (c *Canvas) Draw(p *Pose, w, h int) bool {
+	was := c.pose
+	c.pose = *p
+	quads := p.quads()
+	body := 0
+	for quads[body].id < 0 {
+		body++
+	}
+	stickers := quads[body:]
+
+	same := *p
+	same.Textures = was.Textures
+	if c.pix != nil && w == c.w && h == c.h && same == was {
+		stickers = slices.DeleteFunc(stickers, func(q quad) bool { return q.tex == was.Textures[q.id] })
+		drawQuads(stickers, c.pix, c.body, c.depth, w, h)
+		return len(stickers) > 0
+	}
+	c.w, c.h = w, h
+	c.pix, c.depth = make([]uint8, w*h*4), make([]float32, w*h)
+	drawQuads(quads[:body], c.pix, c.pix, c.depth, w, h)
+	c.body = slices.Clone(c.pix)
+	drawQuads(stickers, c.pix, c.body, c.depth, w, h)
+	return true
+}
+
 // draw fills the rows y0 to y1 of the image with the square.
-func (q *quad) draw(pix []uint8, depth []float32, w, h, y0, y1 int) {
+func (q *quad) draw(pix, under []uint8, depth []float32, w, h, y0, y1 int) {
 	f := focalLength(w, h)
 	cx, cy := float64(w)/2, float64(h)/2
 	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
@@ -278,9 +318,9 @@ func (q *quad) draw(pix []uint8, depth []float32, w, h, y0, y1 int) {
 					c = tex.sample((tu+1)/2, (1-tv)/2)
 				}
 			}
-			p := pix[i*4 : i*4+4]
+			p, below := pix[i*4:i*4+4], under[i*4:i*4+4]
 			for k := range 3 {
-				p[k] = uint8(float64(p[k])*(1-cover) + c[k]*light*cover)
+				p[k] = uint8(float64(below[k])*(1-cover) + c[k]*light*cover)
 			}
 			p[3] = 255
 			if cover > 0.5 {

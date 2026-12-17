@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -44,6 +45,9 @@ type Scene struct {
 	net   int    // the one showing the net: 3 or 4
 	drawn Size   // the panel's size when it was last drawn
 	flat  string // what the net showed when it was last drawn
+
+	still   Canvas // the cube at rest
+	showing bool   // whether the image now showing is still
 
 	flatCols int // the net's width
 
@@ -141,8 +145,8 @@ func (s *Scene) FaceAt(col, row int) int {
 	return -1
 }
 
-// Visible reports which stickers can be seen now.
-func (s *Scene) Visible() (ids [54]bool, hidden bool) {
+// Visible reports which stickers can be seen now, and whether the cube is moving.
+func (s *Scene) Visible() (ids [54]bool, hidden, moving bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, q := range s.pose.quads() {
@@ -150,7 +154,7 @@ func (s *Scene) Visible() (ids [54]bool, hidden bool) {
 			ids[q.id] = true
 		}
 	}
-	return ids, s.hidden
+	return ids, s.hidden, time.Since(s.moved) < restDelay
 }
 
 // ResetView goes back to the starting view, at speed seconds for a quarter turn.
@@ -260,7 +264,7 @@ func (s *Scene) Run() {
 				limit = restDetail
 			}
 			if !hidden {
-				s.draw(&pose, size, limit)
+				s.draw(&pose, size, limit, resting)
 			}
 			if !moving {
 				if !resting { // another turn may follow at once, so sharpen later
@@ -333,14 +337,20 @@ func putImage(out *bytes.Buffer, pix []byte, w, h, col, row, cols, rows, id, las
 	fmt.Fprintf(out, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", last)
 }
 
-// draw shows p, with the image's shorter side at most limit pixels.
-func (s *Scene) draw(p *Pose, size Size, limit float64) {
+// draw shows p, with the image's shorter side at most limit pixels. If p is resting,
+// only what has changed is drawn.
+func (s *Scene) draw(p *Pose, size Size, limit float64, resting bool) {
 	cols, rows := size.viewport()
 	w, h := cols*size.CellW, rows*size.CellH
 	if m := float64(min(w, h)); m > limit {
 		w, h = int(float64(w)*limit/m), int(float64(h)*limit/m)
 	}
-	pix := p.Render(w, h)
+	var pix []uint8
+	if resting = resting && p.Move == nil; !resting {
+		pix = p.Render(w, h)
+	} else if s.still.Draw(p, w, h) || !s.showing || size != s.drawn {
+		pix = s.still.pix
+	}
 
 	var out bytes.Buffer
 	out.WriteString("\x1b[?2026h") // show the whole frame at once
@@ -350,8 +360,10 @@ func (s *Scene) draw(p *Pose, size Size, limit float64) {
 		out.WriteString("\x1b[0m\x1b[2J")
 		s.drawn, s.flat = size, ""
 	}
-	putImage(&out, pix, w, h, 0, 0, cols, rows, 3-s.image, s.image)
-	s.image = 3 - s.image
+	if pix != nil {
+		putImage(&out, pix, w, h, 0, 0, cols, rows, 3-s.image, s.image)
+		s.image, s.showing = 3-s.image, resting
+	}
 	s.drawText(&out, size, s.drawNet(&out, &p.Cube, size))
 	out.WriteString("\x1b[?2026l")
 	os.Stdout.Write(out.Bytes())
@@ -445,59 +457,110 @@ func sizeOf(ws *unix.Winsize) Size {
 
 const (
 	tailBytes = 128 << 10
-	feedPause = 200 * time.Millisecond
+
+	// How often terminals are read. One in view whose screen keeps changing is read at
+	// liveRate, and slows down to idleRate when nothing happens in it.
+	liveRate   = 65 * time.Millisecond
+	idleRate   = 120 * time.Millisecond
+	motionRate = 200 * time.Millisecond // for all, so that the cube turns smoothly
+	hiddenRate = 3 * time.Second
+	sizeRate   = time.Second // the app changes sizes, but seldom
 )
 
-// Feed keeps the stickers' textures showing what their terminals show. Those in
-// view are read several times a second and the rest every few seconds.
+// feed is what is known about a sticker's terminal.
+type feed struct {
+	block string
+	due   time.Time
+	pause time.Duration // until the next time it is read
+	size  Size
+	sized time.Time // when its size was read
+	seen  string    // its contents
+}
+
+// Feed keeps the stickers' textures showing what their terminals show. Rex doesn't
+// tell when a screen changes, so they have to be read again and again.
 func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
-	// Text is drawn larger than it usually appears on the cube, and scaled down.
-	glyphs, err := NewGlyphs(8, 16)
-	if err != nil {
-		s.Say("can't draw text on the cube: " + err.Error())
-		return
+	// Each core draws text with its own glyphs, as they can't be shared. Text is drawn
+	// larger than it usually appears on the cube, and scaled down.
+	glyphs := make(chan *Glyphs, max(1, runtime.NumCPU()/2))
+	for range cap(glyphs) {
+		g, err := NewGlyphs(8, 16)
+		if err != nil {
+			s.Say("can't draw text on the cube: " + err.Error())
+			return
+		}
+		glyphs <- g
 	}
-	var due [54]time.Time
-	var seen [54]string
+	var feeds [54]feed
 	for {
-		visible, hidden := s.Visible()
-		changed := false
+		start := time.Now()
+		visible, hidden, moving := s.Visible()
+		pause := liveRate
+		if moving {
+			pause = motionRate
+		}
+		var wg sync.WaitGroup
+		var changed atomic.Bool
 		for id := 0; id < 54 && !hidden; id++ {
-			now := time.Now()
-			if soon := now.Add(250 * time.Millisecond); visible[id] && due[id].After(soon) {
-				due[id] = soon
+			f, now := &feeds[id], time.Now()
+			if soon := now.Add(idleRate); visible[id] && f.due.After(soon) {
+				f.due = soon // it has just come into view
 			}
 			block := blocks(id)
-			if block == "" || now.Before(due[id]) {
+			if block == "" || now.Before(f.due) {
 				continue
 			}
-			text, size, err := readScreen(rex, block, args{})
+			if block != f.block {
+				*f = feed{block: block}
+			}
+			text, err := f.read(rex, now)
 			// A long scrollback is slower to read, so read it less often.
 			cost := time.Since(now)
-			due[id] = now.Add(max(250*time.Millisecond, cost*25))
+			if err != nil || f.size.Columns < 1 || f.size.Rows < 1 || text == f.seen {
+				f.pause = min(f.pause+liveRate/2, idleRate)
+			} else {
+				f.pause, f.seen = liveRate, text
+				size := f.size
+				wg.Go(func() {
+					g := <-glyphs
+					defer func() { glyphs <- g }()
+					size.Columns, size.Rows = min(size.Columns, 200), min(size.Rows, 100)
+					th := &themes[id/9]
+					tex := newTexture(g.Draw(parseScreen(text, size.Columns, size.Rows, 0, th), size.Columns, size.Rows, Cursor{}, th))
+					s.mu.Lock()
+					s.pose.Textures[id] = tex
+					s.mu.Unlock()
+					changed.Store(true)
+				})
+			}
+			f.due = start.Add(max(f.pause, cost*25))
 			if !visible[id] {
-				due[id] = now.Add(3 * time.Second)
+				f.due = now.Add(hiddenRate)
 			}
-			key := fmt.Sprint(size.Columns, size.Rows, block, text)
-			if err != nil || size.Columns < 1 || size.Rows < 1 || key == seen[id] {
-				continue
-			}
-			seen[id] = key
-			size.Columns, size.Rows = min(size.Columns, 200), min(size.Rows, 100)
-			th := &themes[id/9]
-			tex := newTexture(glyphs.Draw(parseScreen(text, size.Columns, size.Rows, 0, th), size.Columns, size.Rows, Cursor{}, th))
-			s.mu.Lock()
-			s.pose.Textures[id] = tex
-			s.mu.Unlock()
-			changed = true
 		}
-		// Redrawing the whole cube takes far longer than reading a screen, so do it
-		// once for all that changed.
-		if changed {
+		wg.Wait()
+		// Sending the picture takes far longer than reading a screen, so do it once for
+		// all that changed.
+		if changed.Load() {
 			s.update(func() {})
 		}
-		time.Sleep(feedPause)
+		time.Sleep(max(time.Until(start.Add(pause)), pause/4))
 	}
+}
+
+// read returns a terminal's contents, and brings its size up to date now and then.
+func (f *feed) read(rex *Rex, now time.Time) (string, error) {
+	if now.Sub(f.sized) > sizeRate {
+		size, err := rex.Size(f.block)
+		if err != nil {
+			return "", err
+		}
+		if size != f.size {
+			f.seen = "" // draw it again, even if the text is the same
+		}
+		f.size, f.sized = size, now
+	}
+	return readText(rex, f.block, args{})
 }
 
 // readScreen returns the end of a terminal's contents. This server can only
@@ -509,18 +572,24 @@ func readScreen(rex *Rex, block string, extra args) (string, Size, error) {
 	if err != nil {
 		return "", size, err
 	}
+	text, err := readText(rex, block, extra)
+	return text, size, err
+}
+
+// readText returns the end of a terminal's contents without its size.
+func readText(rex *Rex, block string, extra args) (string, error) {
 	var r struct {
 		Content string
 		ID      int
 		Total   int
 	}
 	extra["format"], extra["max_bytes"] = "vt", tailBytes
-	err = rex.Term(block, "format", extra, &r)
+	err := rex.Term(block, "format", extra, &r)
 	if err != nil || r.ID == 0 {
-		return r.Content, size, err
+		return r.Content, err
 	}
 	var tail struct{ Data string }
 	err = rex.Term(block, "blob_read", args{"id": r.ID, "offset": max(0, r.Total-tailBytes), "max_bytes": 2 * tailBytes}, &tail)
 	_, text, _ := strings.Cut(tail.Data, "\n") // drop the partial first line
-	return text, size, err
+	return text, err
 }
