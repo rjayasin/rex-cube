@@ -36,17 +36,36 @@ shells. Closing the tab doesn't ask.
 
 ### The pieces
 
+```mermaid
+flowchart LR
+    keys["Key mode and palette<br/><i>keys.lua</i>"]
+    cli["CLI<br/><i>./cube move</i>"]
+    direct["Keys and mouse<br/><i>in the panel</i>"]
+
+    subgraph panel["Panel"]
+        board["<b>Board</b><br/>cube and turns"]
+        scene["<b>Scene</b><br/>3D view"]
+    end
+
+    subgraph rex["Rex"]
+        front["9 panes in front"]
+        hidden["45 hidden terminals"]
+    end
+
+    guard["<b>Guard</b>"]
+
+    keys -- "socket" --> board
+    cli -- "socket" --> board
+    direct --> board
+    board -- "animate" --> scene
+    board -- "swap panes" --> front
+    front <--> hidden
+    rex -- "text and colors" --> scene
+    panel -. "ends" .-> guard
+    guard -. "restore" .-> rex
 ```
- key mode, palette ──> keys.lua ──┐
-                (in Rex's server) │ runs `rexcube send`
- ./cube move ─────────────────────┤
-                                  v
-                            unix socket ──> panel ──> bridge.lua ──> Rex API
- keys and mouse in the panel ───────────────> │       (`rex do`)
-                                              │ pipe
-                                              v
-                                            guard
-```
+
+Solid arrows are a running cube, and dotted ones are how it ends.
 
 `./cube` builds the program, opens a tab and runs `rexcube panel` in it. The
 panel is the whole program: it holds the cube's state, rearranges the panes and
