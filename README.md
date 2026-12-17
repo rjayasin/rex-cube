@@ -7,7 +7,7 @@ a tall window, shows the whole cube in 3D with each terminal's live contents.
 
     ./cube          # open the cube in a new tab (needs Go, to build)
     ./cube stop     # close it (-f: even if programs are running in it)
-    ./demo          # open it with programs running in 31 of the terminals
+    ./demo          # open it with programs running in 30 of the terminals
 
 ## Keys
 
@@ -43,10 +43,10 @@ rexcube doesn't change your Rex settings. Quitting closes the tab and ends the p
 running in it. `q` asks first if any terminal is running more than a shell or a demo
 animation. Closing the tab doesn't ask.
 
-The demo runs `htop`, `cmatrix`, `asciiquarium`, `vim`, `less`, `git log -p`, some one-off
-commands and some small animations. They are listed in [`demo.go`](demo.go). `q` stops all
-of them except `vim`. `htop`, `cmatrix`, `asciiquarium` and `cowsay` need to be installed,
-for example with Homebrew.
+The demo runs `htop`, `cmatrix`, `vim`, `less`, `git log -p`, some one-off commands and
+some small animations. They are listed in [`demo.go`](demo.go). `q` stops all of them
+except `vim`. `htop`, `cmatrix` and `cowsay` need to be installed, for example with
+Homebrew.
 
 ## How it works
 

@@ -21,7 +21,7 @@ import (
 const usage = `usage: cube [command]
 
   start       open the cube in a new tab (the default)
-  demo        open it with programs running in 31 of the terminals
+  demo        open it with programs running in 30 of the terminals
   stop [-f]   close it (-f: even if programs are running in it)
 
 Everything else is done with keys in the cube's 3D panel.
