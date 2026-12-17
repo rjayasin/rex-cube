@@ -303,7 +303,11 @@ func (b *Board) ToggleView() error {
 
 // Turn makes one move: it animates the 3D cube, and meanwhile changes the panes.
 // It hurries if there are many moves left to make.
-func (b *Board) Turn(m Move, left int) {
+func (b *Board) Turn(m Move, left int) { b.turn(m, left, b.cube, true) }
+
+// turn makes a move. If swap is set, it also changes the panes from the front face
+// of shown, which is what they show now, to that of the turned cube.
+func (b *Board) turn(m Move, left int, shown Cube, swap bool) {
 	dur := b.speed
 	if m.Turns == 2 {
 		dur *= 1.4
@@ -312,15 +316,16 @@ func (b *Board) Turn(m Move, left int) {
 		dur *= max(0.35, 1-float64(left)*0.08)
 	}
 	d := time.Duration(dur * float64(time.Second))
-	before := b.cube
 	b.cube.Apply(m)
 	start := time.Now()
 	b.view.Animate(m, d)
-	if err := b.swap(before, m, start, d); err != nil {
-		b.view.Say("rearranging panes: " + err.Error())
-		w, h := b.windowSize()
-		if err := b.arrange(splitFor(w, h)); err != nil {
-			b.view.Say("couldn't rearrange the panes: " + err.Error())
+	if swap {
+		if err := b.swap(shown, m, start, d); err != nil {
+			b.view.Say("rearranging panes: " + err.Error())
+			w, h := b.windowSize()
+			if err := b.arrange(splitFor(w, h)); err != nil {
+				b.view.Say("couldn't rearrange the panes: " + err.Error())
+			}
 		}
 	}
 	time.Sleep(time.Until(start.Add(d)))
@@ -407,6 +412,19 @@ func (b *Board) Do(ms []Move) {
 			b.history = append(b.history, m)
 			b.view.Record(b.history)
 			b.Turn(m, len(b.jobs))
+		}
+	}
+}
+
+// ShowFace turns the whole cube to put a face in the panes. If that takes two
+// turns, the panes change only during the second, and go straight to the face.
+func (b *Board) ShowFace(face int) {
+	b.jobs <- func() {
+		ms, shown := b.cube.FaceMoves(face), b.cube
+		for i, m := range ms {
+			b.history = append(b.history, m)
+			b.view.Record(b.history)
+			b.turn(m, len(b.jobs), shown, i == len(ms)-1)
 		}
 	}
 }

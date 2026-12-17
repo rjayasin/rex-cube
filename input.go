@@ -89,6 +89,8 @@ func (p *Panel) key(c byte) {
 		p.board.Do(Scramble(20))
 	case '=':
 		p.board.Solve()
+	case '1', '2', '3', '4', '5', '6':
+		p.board.ShowFace(int(c - '1'))
 	case '0':
 		p.scene.ResetView()
 	case 'o':

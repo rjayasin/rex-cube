@@ -71,6 +71,50 @@ func TestIdentities(t *testing.T) {
 	}
 }
 
+func TestFaceMoves(t *testing.T) {
+	for face := range 6 {
+		home := NewCube()
+		for _, m := range home.FaceMoves(face) {
+			home.Apply(m)
+		}
+		for i, id := range home.Front() {
+			if id != face*9+i {
+				t.Fatalf("face %c: square %d is sticker %d of face %c", faceNames[face], i, id%9, faceNames[id/9])
+			}
+		}
+		// However the cube is turned, a face shows the same squares.
+		for range 50 {
+			c := turn(t, formatMoves(Scramble(12))+" M E' S2")
+			var want [9]int
+			for i, how := range []string{"", "x", "y'", "z2 x", "x' y z"} {
+				held := c
+				if how != "" {
+					ms, _ := ParseMoves(how)
+					for _, m := range ms {
+						held.Apply(m)
+					}
+				}
+				ms := held.FaceMoves(face)
+				if len(ms) > 2 {
+					t.Fatalf("%c takes %d turns", faceNames[face], len(ms))
+				}
+				for _, m := range ms {
+					held.Apply(m)
+				}
+				got := held.Front()
+				if got[4] != face*9+4 {
+					t.Fatalf("%c: center is sticker %d", faceNames[face], got[4])
+				}
+				if i == 0 {
+					want = got
+				} else if got != want {
+					t.Fatalf("%c: held %q, front is %v, want %v", faceNames[face], how, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestUnwind(t *testing.T) {
 	c := NewCube()
 	h := append(Scramble(40), Scramble(5)...)

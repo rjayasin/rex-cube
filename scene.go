@@ -39,7 +39,7 @@ type Scene struct {
 	drawn Size // the panel's size when it was last drawn
 }
 
-const textRows = 4
+const textRows = 5
 
 func NewScene(size Size) *Scene {
 	return &Scene{
@@ -288,7 +288,12 @@ func (s *Scene) drawText(out *bytes.Buffer, size Size) {
 	if len(status) > size.Columns { // keep the latest moves
 		status = "…" + status[len(status)-size.Columns+1:]
 	}
-	hints := [3]string{
+	show := "show a face "
+	for i, t := range themes {
+		show += fmt.Sprintf("\x1b[0;38;2;%d;%d;%d;48;2;%d;%d;%dm %d ", t.Fg[0], t.Fg[1], t.Fg[2], t.Bg[0], t.Bg[1], t.Bg[2], i+1)
+	}
+	hints := [4]string{
+		show,
 		"r l u d f b turn · shift reverses · arrows turn the whole cube",
 		"/ type moves · ⌫ undo · space full view · drag to look around",
 		"q quit · ? scramble · = solve · o upright text · 0 reset view",

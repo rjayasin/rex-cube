@@ -161,6 +161,49 @@ var moveTable = func() map[string]Move {
 	return t
 }()
 
+// FaceMoves returns the fewest whole-cube turns, at most two, that bring a face to
+// the front. A face is named by its center, as an index into faceNames. It always
+// arrives the same way up, with the same center above it, so its stickers are in
+// the same squares however the cube was held.
+func (c Cube) FaceMoves(face int) []Move {
+	above := 0
+	for f := range faces {
+		if faces[f].normal == faces[face].up {
+			above = f
+		}
+	}
+	there := func(c Cube) bool {
+		return c[face*9+4].Normal == axisF && c[above*9+4].Normal == axisU
+	}
+	if there(c) {
+		return nil
+	}
+	var turns []Move
+	for _, name := range []string{"x", "y", "z"} {
+		for _, n := range []int{1, -1, 2} {
+			m := moveTable[name]
+			m.Base, m.Turns = name, n
+			turns = append(turns, m)
+		}
+	}
+	var two []Move
+	for _, a := range turns {
+		once := c
+		once.Apply(a)
+		if there(once) {
+			return []Move{a}
+		}
+		for _, b := range turns {
+			twice := once
+			twice.Apply(b)
+			if two == nil && there(twice) {
+				two = []Move{a, b}
+			}
+		}
+	}
+	return two
+}
+
 // ParseMoves reads standard notation: R U2 F' Rw r M x, with or without spaces.
 func ParseMoves(s string) ([]Move, error) {
 	s = strings.NewReplacer("’", "'", "‘", "'", "`", "'", "(", " ", ")", " ", ",", " ").Replace(s)

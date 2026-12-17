@@ -16,6 +16,7 @@ Type these in the 3D panel, which has the focus when the cube opens:
 | --- | --- |
 | `r` `l` `u` `d` `f` `b` | Turn a face. Shift reverses it. |
 | `m` `e` `s` | Turn a middle layer. |
+| `1` to `6` | Show a face in the panes: green, red, white, blue, orange or yellow, by its center. |
 | arrows, or `x` `y` `z` | Turn the whole cube. |
 | `/` | Type a sequence, such as `R U2 F'`. A lowercase `r` or `Rw` is a wide turn here. |
 | backspace | Undo. |
@@ -70,6 +71,10 @@ slices, wide turns and whole-cube rotations, and it gives:
 - **the front face**, which is the stickers facing forward, placed by position;
 - **the direction the panes travel**, from the axis and the sense of the turn;
 - **the 3D view**, including which way up each sticker's text is.
+
+The number keys turn the whole cube until the chosen face is in front and the right
+way up. So a face always has its terminals in the same squares, until you turn its
+layers. That takes at most two turns, and the panes go straight to the face.
 
 Solve isn't a solver. It plays the moves since the start backwards, after merging
 repeated turns of the same layer.
