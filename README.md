@@ -36,36 +36,19 @@ shells. Closing the tab doesn't ask.
 
 ### The pieces
 
-```mermaid
-flowchart LR
-    keys["Key mode and palette<br/><i>keys.lua</i>"]
-    cli["CLI<br/><i>./cube move</i>"]
-    direct["Keys and mouse<br/><i>in the panel</i>"]
+![Moves go to the Board, which animates the 3D Scene and swaps panes in Rex. The Scene reads the terminals back, and the Guard restores Rex at the end.](docs/how-it-works.svg)
 
-    subgraph panel["Panel"]
-        board["<b>Board</b><br/>cube and turns"]
-        scene["<b>Scene</b><br/>3D view"]
-    end
+The diagram shows the cube just after `R`:
 
-    subgraph rex["Rex"]
-        front["9 panes in front"]
-        hidden["45 hidden terminals"]
-    end
-
-    guard["<b>Guard</b>"]
-
-    keys -- "socket" --> board
-    cli -- "socket" --> board
-    direct --> board
-    board -- "animate" --> scene
-    board -- "swap panes" --> front
-    front <--> hidden
-    rex -- "text and colors" --> scene
-    panel -. "ends" .-> guard
-    guard -. "restore" .-> rex
-```
-
-Solid arrows are a running cube, and dotted ones are how it ends.
+1. **A move arrives.** Cube mode and the palette ([`keys.lua`](keys.lua)) and the
+   CLI ([`main.go`](main.go)) send it over a socket. The 3D panel reads its own keys
+   and mouse ([`input.go`](input.go)).
+2. **The 3D cube starts turning** ([`scene.go`](scene.go), [`render.go`](render.go)).
+3. **Three panes are swapped** at the same time ([`board.go`](board.go)). `R` brings in
+   yellow from the bottom face, and green leaves for the top.
+4. **The 3D cube stays live** by reading the terminals' screens all the while
+   ([`screen.go`](screen.go)).
+5. **Rex is put back** once the panel ends ([`state.go`](state.go)).
 
 `./cube` builds the program, opens a tab and runs `rexcube panel` in it. The
 panel is the whole program: it holds the cube's state, rearranges the panes and
