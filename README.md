@@ -5,6 +5,8 @@ rexcube turns a [Rex](https://www.superlogical.com/rex/docs) tab into a Rubik's 
 background until a turn brings them to the front. A panel beside the grid, or below it in
 a tall window, shows the whole cube in 3D with each terminal's live contents.
 
+![The cube's layers turn while the panes beside it change to match. Then it shows other faces, and solves itself.](docs/demo.webp)
+
     ./cube          # open the cube in a new tab (needs Go, to build)
     ./cube stop     # close it (-f: even if programs are running in it)
     ./demo          # open it with programs running in 31 of the terminals
