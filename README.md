@@ -21,7 +21,7 @@ Type these in the 3D panel, which has the focus when the cube opens:
 | arrows, or `x` `y` `z` | Turn the whole cube. |
 | `/` | Type a sequence, such as `R U2 F'`. Here, `r` and `Rw` are wide turns. |
 | backspace | Undo. |
-| `?` and `=` | Scramble, and solve. |
+| `?` and `=` | Scramble with 15 random turns, and solve. |
 | space | Make the panel fill the tab, or put it back. |
 | `o` | Show every sticker the right way up. Press it again to turn stickers with the cube. |
 | `0` | Reset the 3D view. |
@@ -195,15 +195,21 @@ The ANSI colors are adjusted for each face to have enough contrast with its back
    or Go Mono and other fonts for missing characters. Smaller copies are made for smooth
    scaling. Several screens are drawn in parallel.
 3. **Draw the cube.** A software renderer finds where the ray through each pixel meets each
-   square, using all of the CPU's cores. While the cube is still, only the stickers that
+   square, using all of the CPU's cores. The image is divided into many small parts, so that
+   a slow or busy core doesn't hold up the others. While the cube is still, only the stickers that
    changed are drawn again.
 4. **Show it.** The image is compressed and sent with the Kitty graphics protocol. Each one
    replaces the last inside a synchronized update, to avoid flicker.
 
-A frame is drawn only when something has changed. Motion runs at 60 frames a second. The
-resolution is adjusted during motion to keep that rate, and the cube is drawn in full
-detail when it stops. The terminal reports the mouse position in whole characters, so the
-view moves smoothly toward it.
+A frame is drawn only when something has changed. Motion runs at 60 frames a second. Frames
+are drawn one ahead, so that a slow one is still ready in time. They are sent at even
+intervals, and each shows the cube as it should be at that moment. The
+resolution of a motion depends on how long the frames of the last one took. It stays the
+same during a motion, because text shimmers when it changes. When the cube stops, it is
+drawn in full detail.
+
+The panel asks for the mouse position in pixels (mode 1016), so that the view follows a drag
+in small steps. If the terminal doesn't support that, it gets whole characters.
 
 To find the sticker under the mouse, a click uses the same ray calculation as the renderer.
 

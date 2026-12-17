@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // The 3D view is drawn in software: a few hundred flat squares, each found
@@ -199,20 +200,47 @@ func (p *Pose) Pick(x, y float64, w, h int) (id int, side Vec) {
 
 // Render draws p as RGBA on a transparent background.
 func (p *Pose) Render(w, h int) []uint8 {
-	pix := make([]uint8, w*h*4)
-	drawQuads(p.quads(), pix, pix, make([]float32, w*h), w, h)
-	return pix
+	return new(buffers).render(p, w, h)
 }
 
-// drawQuads draws squares on pix, with a share of the rows for each core. Their
-// smooth edges blend with under. depth holds 1/distance, so 0 is infinitely far.
+// buffers holds the memory for drawing a frame, to use again for the next. Motion
+// would otherwise leave hundreds of megabytes a second to collect.
+type buffers struct {
+	pix   []uint8
+	depth []float32
+}
+
+func (b *buffers) render(p *Pose, w, h int) []uint8 {
+	if cap(b.depth) < w*h {
+		b.pix, b.depth = make([]uint8, w*h*4), make([]float32, w*h)
+	}
+	b.pix, b.depth = b.pix[:w*h*4], b.depth[:w*h]
+	clear(b.pix)
+	clear(b.depth)
+	drawQuads(p.quads(), b.pix, b.pix, b.depth, w, h)
+	return b.pix
+}
+
+// drawQuads draws squares on pix, on every core. Their smooth edges blend with under.
+// depth holds 1/distance, so 0 is infinitely far.
 func drawQuads(quads []quad, pix, under []uint8, depth []float32, w, h int) {
+	n := runtime.NumCPU() * 6
+	parallel(n, func(i int) {
+		for _, q := range quads {
+			q.draw(pix, under, depth, w, h, h*i/n, h*(i+1)/n)
+		}
+	})
+}
+
+// parallel calls fn with 0 to n-1, on every core. Cores take the next number when they
+// are done with one, as some are slower than others or busy with other programs.
+func parallel(n int, fn func(i int)) {
+	var next atomic.Int64
 	var wg sync.WaitGroup
-	n := runtime.NumCPU()
-	for i := range n {
+	for range min(n, runtime.NumCPU()) {
 		wg.Go(func() {
-			for _, q := range quads {
-				q.draw(pix, under, depth, w, h, h*i/n, h*(i+1)/n)
+			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
+				fn(i)
 			}
 		})
 	}

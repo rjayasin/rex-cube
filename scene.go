@@ -37,6 +37,7 @@ type Scene struct {
 		Swing
 		started  time.Time
 		duration time.Duration
+		fresh    bool
 	}
 	rate string // how the last motion went, for the i key
 
@@ -48,6 +49,9 @@ type Scene struct {
 
 	still   Canvas // the cube at rest
 	showing bool   // whether the image now showing is still
+	frame   buffers
+	out     *bytes.Buffer
+	fresh   bool // pose.Move hasn't been drawn yet
 
 	flatCols int // the net's width
 
@@ -83,20 +87,27 @@ func (s *Scene) Say(msg string) {
 func (s *Scene) Record(h []Move) { s.update(func() { s.history = formatMoves(faceTurns(h)) }) }
 
 func (s *Scene) Animate(m Move, d time.Duration) {
-	s.update(func() { s.pose.Move, s.pose.Progress, s.started, s.duration = &m, 0, time.Now(), d })
+	s.update(func() { s.pose.Move, s.pose.Progress, s.started, s.duration, s.fresh = &m, 0, time.Now(), d, true })
 }
 
 func (s *Scene) Settle(c Cube) {
 	s.update(func() { s.pose.Move, s.pose.Cube, s.solved = nil, c, c.Solved() })
 }
 
-// Orbit turns the view by a number of cells, as dragged.
+// Orbit turns the view by a number of pixels, as dragged.
 func (s *Scene) Orbit(dx, dy int) {
 	s.update(func() {
 		c := &s.camera
-		c.Yaw += float64(dx*s.size.CellW) * 0.008
-		c.Pitch = min(max(c.Pitch+float64(dy*s.size.CellH)*0.008, -1.5), 1.5)
+		c.Yaw += float64(dx) * 0.008
+		c.Pitch = min(max(c.Pitch+float64(dy)*0.008, -1.5), 1.5)
 	})
+}
+
+// cell returns the size of a character, in pixels.
+func (s *Scene) cell() (w, h int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return max(s.size.CellW, 1), max(s.size.CellH, 1)
 }
 
 // viewport is the cube's area, in cells.
@@ -111,22 +122,22 @@ func (s *Scene) Rate() string {
 	return s.rate
 }
 
-// Pick returns the sticker under a cell, or -1, and the side of the cube there.
-func (s *Scene) Pick(col, row int) (id int, side Vec) {
+// Pick returns the sticker at a pixel, or -1, and the side of the cube there.
+func (s *Scene) Pick(x, y int) (id int, side Vec) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cols, rows := s.size.viewport()
-	return s.pose.Pick((float64(col)+0.5)*float64(s.size.CellW), (float64(row)+0.5)*float64(s.size.CellH), cols*s.size.CellW, rows*s.size.CellH)
+	return s.pose.Pick(float64(x)+0.5, float64(y)+0.5, cols*s.size.CellW, rows*s.size.CellH)
 }
 
-// FaceAt returns the face under a cell, on the 3D cube or the unfolded one, or -1.
+// FaceAt returns the face at a pixel, on the 3D cube or the unfolded one, or -1.
 // Like the number keys, it names a face by its center.
-func (s *Scene) FaceAt(col, row int) int {
+func (s *Scene) FaceAt(x, y int) int {
 	s.mu.Lock()
 	size, net := s.size, s.netAt
 	s.mu.Unlock()
-	if top := size.Rows - size.footer(); row >= top {
-		x, y := (col-net.col)*size.CellW+size.CellW/2, (row-top)*size.CellH+size.CellH/2
+	if top := (size.Rows - size.footer()) * size.CellH; y >= top {
+		x, y := x-net.col*size.CellW, y-top
 		for face, at := range netPlace {
 			if net.pitch > 0 && x >= 0 && at == [2]int{x / net.pitch, y / net.pitch} {
 				return face
@@ -134,7 +145,7 @@ func (s *Scene) FaceAt(col, row int) int {
 		}
 		return -1
 	}
-	_, side := s.Pick(col, row) // the lines between the stickers count too
+	_, side := s.Pick(x, y) // the lines between the stickers count too
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for face := range 6 {
@@ -193,7 +204,7 @@ func (s *Scene) swingFrom(from mat3, speed float64) {
 	s.swing.Swing = from.mul(defaultCamera.matrix().transpose()).swing()
 	s.pose.Swing = s.swing.Swing
 	quarters := math.Abs(s.swing.Angle) / (math.Pi / 2)
-	s.swing.started = time.Now()
+	s.swing.started, s.swing.fresh = time.Now(), true
 	s.swing.duration = time.Duration(speed * (0.6 + 0.4*quarters) * float64(time.Second))
 }
 
@@ -206,6 +217,16 @@ func ease(since, duration time.Duration) float64 {
 // step moves everything on by dt and reports whether anything is still moving.
 func (s *Scene) step(now time.Time, dt time.Duration) bool {
 	moving := false
+	// Frames are drawn ahead of time, so the first one of a motion is for some time after
+	// it began. Start from there, rather than skipping a part.
+	if from := now.Add(-dt); s.fresh && from.After(s.started) {
+		s.duration -= from.Sub(s.started) // but a move still ends when the panes are done
+		s.started = from
+	}
+	if from := now.Add(-dt); s.swing.fresh && from.After(s.swing.started) {
+		s.swing.started = from
+	}
+	s.fresh, s.swing.fresh = false, false
 	if s.pose.Move != nil {
 		s.pose.Progress = ease(now.Sub(s.started), s.duration)
 		moving = true
@@ -214,7 +235,7 @@ func (s *Scene) step(now time.Time, dt time.Duration) bool {
 		s.pose.Swing.Angle = s.swing.Angle * (1 - ease(now.Sub(s.swing.started), s.swing.duration))
 		moving = true
 	}
-	// The mouse is reported a whole character at a time, so follow it smoothly.
+	// Reports of the mouse don't keep time with the frames, so follow it smoothly.
 	c, to := &s.pose.Camera, s.camera
 	if dy, dp := to.Yaw-c.Yaw, to.Pitch-c.Pitch; math.Abs(dy)+math.Abs(dp) > 0.002 {
 		k := 1 - math.Exp(-dt.Seconds()*22)
@@ -231,40 +252,98 @@ func (s *Scene) step(now time.Time, dt time.Duration) bool {
 
 const (
 	frameTime = time.Second / 60
+	lead      = 2 * frameTime          // how long before a frame is shown to start drawing it
 	restDelay = 120 * time.Millisecond // how long after a motion to sharpen the view
 
-	// The image's shorter side, in pixels. In motion it varies, to use the time
-	// there is for a frame on this machine without running over it.
+	// The image's shorter side, in pixels. In motion it is what this machine can draw
+	// in time. It stays the same from start to end, because text shimmers when it
+	// changes.
 	restDetail      = 1400.0
 	minMotionDetail = 360.0
 	maxMotionDetail = 900.0
 )
 
+// pace chooses how detailed a motion is.
+type pace struct {
+	detail float64
+	frames int
+	took   time.Duration // by all the frames of this motion together
+	late   int           // frames in a row that weren't ready in time
+}
+
+func (p *pace) frame(took time.Duration) {
+	p.frames++
+	p.took += took
+	if took < frameTime {
+		p.late = 0
+	} else if p.late++; p.late == 4 { // too slow to wait for the end
+		p.detail = max(p.detail*0.8, minMotionDetail)
+		p.frames, p.took, p.late = 0, 0, 0
+	}
+}
+
+// rest picks the detail for the next motion, from how long this one's frames took:
+// enough to fill most of the time, with some to spare.
+func (p *pace) rest() {
+	if p.frames >= 10 {
+		mean := p.took / time.Duration(p.frames)
+		ideal := p.detail * math.Sqrt(float64(frameTime)*0.6/float64(mean)) // it takes time by area
+		p.detail = min(max(ideal, p.detail*0.7, minMotionDetail), p.detail*1.4, maxMotionDetail)
+	}
+	p.frames, p.took, p.late = 0, 0, 0
+}
+
+// picture is a frame, ready to be shown.
+type picture struct {
+	out *bytes.Buffer
+	at  time.Time
+}
+
 func (s *Scene) Run() {
-	detail := 640.0
+	pace := pace{detail: 720}
 	var first time.Time // when the current motion began
 	frames := 0
+
+	// Frames are shown at even intervals, and each is drawn as things will be when it is
+	// shown. Drawing starts early enough that a slow frame can take the time of two.
+	ready, empty := make(chan picture, 1), make(chan *bytes.Buffer, 3)
+	for range cap(empty) {
+		empty <- new(bytes.Buffer)
+	}
+	go func() {
+		for p := range ready {
+			time.Sleep(time.Until(p.at))
+			os.Stdout.Write(p.out.Bytes())
+			empty <- p.out
+		}
+	}()
+
 	for range s.wake {
-		next, last := time.Now(), time.Now().Add(-frameTime)
+		show := time.Now().Add(lead)
 		for {
-			now := time.Now()
+			began := time.Now()
 			s.mu.Lock()
-			moving := s.step(now, now.Sub(last))
+			moving := s.step(show, frameTime)
 			pose, size, hidden := s.pose, s.size, s.hidden
-			resting := now.Sub(s.moved) > restDelay
+			resting := show.Sub(s.moved) > restDelay
 			if resting && frames > 0 {
-				s.rate = fmt.Sprintf("%.0f frames a second at %.0f pixels", float64(frames)/s.moved.Sub(first).Seconds(), detail)
+				s.rate = fmt.Sprintf("%.0f frames a second at %.0f pixels", float64(frames)/s.moved.Sub(first).Seconds(), pace.detail)
 				frames = 0
+				pace.rest()
 			}
 			s.mu.Unlock()
-			last = now
 
-			limit := detail
+			limit, at := pace.detail, show
 			if resting {
-				limit = restDetail
+				limit, at = restDetail, time.Time{}
 			}
 			if !hidden {
+				s.out = <-empty
 				s.draw(&pose, size, limit, resting)
+				if !resting {
+					pace.frame(time.Since(began))
+				}
+				ready <- picture{s.out, at}
 			}
 			if !moving {
 				if !resting { // another turn may follow at once, so sharpen later
@@ -275,43 +354,46 @@ func (s *Scene) Run() {
 				break
 			}
 			if frames == 0 {
-				first = now
+				first = show
 			}
 			frames++
-			switch took := time.Since(now); {
-			case took > frameTime*85/100:
-				detail = max(detail*0.93, minMotionDetail)
-			case took < frameTime*60/100:
-				detail = min(detail*1.02, maxMotionDetail)
+			if show = show.Add(frameTime); time.Until(show) < frameTime/2 {
+				show = time.Now().Add(lead) // late, so don't rush the next ones to catch up
 			}
-			if next = next.Add(frameTime); time.Now().After(next) {
-				next = time.Now() // late, so don't rush the next ones to catch up
-			}
-			time.Sleep(time.Until(next))
+			time.Sleep(time.Until(show.Add(-lead)))
 		}
 	}
 }
 
-// deflate compresses an image as zlib, with a share of it for each core. Each
-// share ends on a byte boundary, so together they are one valid stream.
+// deflaters are kept, as each needs about a megabyte.
+var deflaters = sync.Pool{New: func() any {
+	w, _ := flate.NewWriter(nil, flate.BestSpeed)
+	return w
+}}
+
+// deflate compresses an image as zlib, in parts on every core. Each part ends on a byte
+// boundary, so together they are one valid stream.
 func deflate(pix []byte) []byte {
-	n := runtime.NumCPU()
+	n := runtime.NumCPU() * 2
 	parts := make([]bytes.Buffer, n)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Go(func() {
-			w, _ := flate.NewWriter(&parts[i], flate.BestSpeed)
-			w.Write(pix[len(pix)*i/n : len(pix)*(i+1)/n])
-			if i < n-1 {
-				w.Flush()
-			} else {
-				w.Close()
-			}
-		})
-	}
+	var sum uint32
+	parallel(n+1, func(i int) {
+		if i == 0 { // first, as it takes longest
+			sum = adler32.Checksum(pix)
+			return
+		}
+		i--
+		w := deflaters.Get().(*flate.Writer)
+		defer deflaters.Put(w)
+		w.Reset(&parts[i])
+		w.Write(pix[len(pix)*i/n : len(pix)*(i+1)/n])
+		if i < n-1 {
+			w.Flush()
+		} else {
+			w.Close()
+		}
+	})
 	out := []byte{0x78, 0x01}
-	sum := adler32.Checksum(pix)
-	wg.Wait()
 	for i := range parts {
 		out = append(out, parts[i].Bytes()...)
 	}
@@ -337,7 +419,7 @@ func putImage(out *bytes.Buffer, pix []byte, w, h, col, row, cols, rows, id, las
 	fmt.Fprintf(out, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", last)
 }
 
-// draw shows p, with the image's shorter side at most limit pixels. If p is resting,
+// draw puts in s.out what shows p, with the image's shorter side at most limit pixels. If p is resting,
 // only what has changed is drawn.
 func (s *Scene) draw(p *Pose, size Size, limit float64, resting bool) {
 	cols, rows := size.viewport()
@@ -347,12 +429,13 @@ func (s *Scene) draw(p *Pose, size Size, limit float64, resting bool) {
 	}
 	var pix []uint8
 	if resting = resting && p.Move == nil; !resting {
-		pix = p.Render(w, h)
+		pix = s.frame.render(p, w, h)
 	} else if s.still.Draw(p, w, h) || !s.showing || size != s.drawn {
 		pix = s.still.pix
 	}
 
-	var out bytes.Buffer
+	out := s.out
+	out.Reset()
 	out.WriteString("\x1b[?2026h") // show the whole frame at once
 	if size != s.drawn {
 		// The text below the cube moves with the panel's bottom edge, and the cube's
@@ -361,12 +444,11 @@ func (s *Scene) draw(p *Pose, size Size, limit float64, resting bool) {
 		s.drawn, s.flat = size, ""
 	}
 	if pix != nil {
-		putImage(&out, pix, w, h, 0, 0, cols, rows, 3-s.image, s.image)
+		putImage(out, pix, w, h, 0, 0, cols, rows, 3-s.image, s.image)
 		s.image, s.showing = 3-s.image, resting
 	}
-	s.drawText(&out, size, s.drawNet(&out, &p.Cube, size))
+	s.drawText(out, size, s.drawNet(out, &p.Cube, size))
 	out.WriteString("\x1b[?2026l")
-	os.Stdout.Write(out.Bytes())
 }
 
 const hintColumns = 64 // what the hints need

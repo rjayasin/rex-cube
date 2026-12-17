@@ -31,9 +31,16 @@ func (p *Panel) input() {
 			if strings.HasPrefix(body, "<") {
 				var b, x, y int
 				if _, err := fmt.Sscanf(body, "<%d;%d;%d", &b, &x, &y); err == nil {
-					p.mouse(b, x-1, y-1, final == 'M')
+					if !p.pixels { // then it is the character under the mouse
+						w, h := p.scene.cell()
+						x, y = (x-1)*w+w/2, (y-1)*h+h/2
+					}
+					p.mouse(b, x, y, final == 'M')
 				}
 				continue
+			}
+			if body == "?1016;1$" && final == 'y' {
+				p.pixels = true // the terminal's answer to a question that panel asks
 			}
 			// Arrows turn the whole cube the way they point.
 			if m := map[byte]string{'A': "x", 'B': "x'", 'C': "y'", 'D': "y"}[final]; m != "" {
@@ -86,7 +93,7 @@ func (p *Panel) key(c byte) {
 			p.scene.Say(err.Error())
 		}
 	case '?':
-		p.board.Do(Scramble(20))
+		p.board.Do(Scramble(15))
 	case '=':
 		p.board.Solve()
 	case '1', '2', '3', '4', '5', '6':
@@ -131,16 +138,22 @@ func (p *Panel) askQuit() {
 	p.quit <- syscall.SIGTERM
 }
 
-const doubleClick = 400 * time.Millisecond
+const (
+	doubleClick = 400 * time.Millisecond
+	dragStart   = 6 // pixels that the mouse may move in a click
+)
 
 // mouse turns the view when dragged. A double click on a face shows it in the panes,
-// and a click on a front sticker focuses its pane.
+// and a click on a front sticker focuses its pane. The position is in pixels.
 func (p *Panel) mouse(button, x, y int, press bool) {
 	d := &p.drag
 	switch {
 	case button == 0 && press:
 		d.on, d.moved, d.x, d.y = true, false, x, y
 	case button == 32 && d.on:
+		if !d.moved && max(x-d.x, d.x-x, y-d.y, d.y-y) < dragStart {
+			return
+		}
 		p.scene.Orbit(x-d.x, y-d.y)
 		d.moved, d.x, d.y = true, x, y
 	case button == 0 && !press && d.on:

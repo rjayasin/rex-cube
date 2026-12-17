@@ -159,6 +159,7 @@ type Panel struct {
 	scene    *Scene
 	quit     chan os.Signal
 	quitting time.Time // when q was pressed while programs were running
+	pixels   bool      // whether the mouse is reported in pixels, not characters
 	prompt   []byte    // the moves being typed after /, or nil
 	drag     struct {
 		on, moved bool
@@ -209,10 +210,11 @@ func panel(a []string) error {
 	if err != nil {
 		return err
 	}
-	// The alternate screen, no cursor, no wrapping, and mouse drags.
-	os.Stdout.WriteString("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1002h\x1b[?1006h\x1b]2;Cube\x1b\\")
+	// The alternate screen, no cursor, no wrapping, and mouse drags, in pixels if the
+	// terminal can. The last sequence asks whether it does.
+	os.Stdout.WriteString("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1002h\x1b[?1006h\x1b[?1016h\x1b]2;Cube\x1b\\\x1b[?1016$p")
 	defer func() {
-		os.Stdout.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1006l\x1b[?1002l\x1b[?7h\x1b[?25h\x1b[?1049l")
+		os.Stdout.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1016l\x1b[?1006l\x1b[?1002l\x1b[?7h\x1b[?25h\x1b[?1049l")
 		restore()
 	}()
 

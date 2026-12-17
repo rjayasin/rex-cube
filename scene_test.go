@@ -6,15 +6,14 @@ import (
 	"time"
 )
 
-// cellOf returns the cell where a sticker's middle is drawn, if it can be seen.
-func cellOf(s *Scene, id int) (col, row int, ok bool) {
+// pixelOf returns where a sticker's middle is drawn, if it can be seen.
+func pixelOf(s *Scene, id int) (x, y int, ok bool) {
 	cols, rows := s.size.viewport()
 	w, h := cols*s.size.CellW, rows*s.size.CellH
 	for _, q := range s.pose.quads() {
 		if q.id == id {
 			f := focalLength(w, h)
-			x, y := float64(w)/2-f*q.center[0]/q.center[2], float64(h)/2+f*q.center[1]/q.center[2]
-			return int(x) / s.size.CellW, int(y) / s.size.CellH, true
+			return int(float64(w)/2 - f*q.center[0]/q.center[2]), int(float64(h)/2 + f*q.center[1]/q.center[2]), true
 		}
 	}
 	return 0, 0, false
@@ -28,7 +27,7 @@ func TestFaceAt(t *testing.T) {
 			s.pose.Camera = view
 			seen := 0
 			for face := range 6 {
-				if col, row, ok := cellOf(s, face*9+4); ok {
+				if col, row, ok := pixelOf(s, face*9+4); ok {
 					seen++
 					if got := s.FaceAt(col, row); got != face {
 						t.Errorf("%s: face %d is taken for %d", moves, face, got)
@@ -47,7 +46,7 @@ func TestFaceAt(t *testing.T) {
 	for row := range 61 {
 		first, last := -1, -1
 		for col := range 139 {
-			if s.FaceAt(col, row) >= 0 {
+			if s.FaceAt(col*4, row*4) >= 0 {
 				if first < 0 {
 					first = col
 				}
@@ -55,7 +54,7 @@ func TestFaceAt(t *testing.T) {
 			}
 		}
 		for col := first; first >= 0 && col <= last; col++ {
-			if s.FaceAt(col, row) < 0 {
+			if s.FaceAt(col*4, row*4) < 0 {
 				t.Fatalf("a gap at %d, %d", col, row)
 			}
 		}
@@ -71,20 +70,20 @@ func TestFaceAt(t *testing.T) {
 	}
 	s.netAt.col, s.netAt.pitch = 64, w/4
 	for face, at := range netPlace {
-		col := 64 + (at[0]*2+1)*w/8/17
-		row := 70 - s.size.footer() + (at[1]*2+1)*w/8/38
+		col := 64*17 + (at[0]*2+1)*w/8
+		row := (70-s.size.footer())*38 + (at[1]*2+1)*w/8
 		if got := s.FaceAt(col, row); got != face {
 			t.Errorf("the net's face %d is taken for %d", face, got)
 		}
 	}
-	if got := s.FaceAt(64, 69); got != -1 {
+	if got := s.FaceAt(64*17+5, 70*38-5); got != -1 {
 		t.Errorf("a blank corner of the net is face %d", got)
 	}
 }
 
 func TestResetView(t *testing.T) {
 	s := NewScene(Size{139, 70, 17, 38})
-	for _, drag := range [][2]int{{25, 0}, {-70, 30}, {300, -40}} {
+	for _, drag := range [][2]int{{425, 0}, {-1190, 1140}, {5100, -1520}} {
 		s.Orbit(drag[0], drag[1])
 		now := time.Now()
 		for range 200 {
@@ -97,7 +96,7 @@ func TestResetView(t *testing.T) {
 			now = now.Add(frameTime)
 			s.step(now, frameTime)
 		}
-		if _, _, ok := cellOf(s, 4); !ok {
+		if _, _, ok := pixelOf(s, 4); !ok {
 			t.Errorf("the front can't be seen after dragging by %v", drag)
 		}
 	}
@@ -164,5 +163,33 @@ func TestPresentFlow(t *testing.T) {
 		if _, flow := s.Present(turn(t, moves), ms[0].matrix(1), 0.3); flow != ms[0].Flow() {
 			t.Errorf("%s: flows %v, want %v", moves, flow, ms[0].Flow())
 		}
+	}
+}
+
+func TestPace(t *testing.T) {
+	p := pace{detail: 720}
+	run := func(n int, cost float64) { // milliseconds for a frame of 720 pixels
+		for range n {
+			p.frame(time.Duration(cost * p.detail * p.detail / 720 / 720 * float64(time.Millisecond)))
+		}
+	}
+	run(30, 8)
+	if p.detail != 720 {
+		t.Error("the detail changed during a motion that was fast enough")
+	}
+	p.rest()
+	if p.detail < 780 {
+		t.Errorf("there is time for more than %.0f pixels", p.detail)
+	}
+	run(12, 30) // much slower now
+	if p.detail > 600 {
+		t.Errorf("%.0f pixels is too many to keep up", p.detail)
+	}
+	for range 5 {
+		run(30, 30)
+		p.rest()
+	}
+	if took := 30 * p.detail * p.detail / 720 / 720; took > 12 || took < 8 {
+		t.Errorf("settled on frames of %.1f ms", took)
 	}
 }
