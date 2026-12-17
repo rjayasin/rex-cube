@@ -37,8 +37,7 @@ whatever is running in it, and asks first if that is more than idle shells.
 Closing the tab doesn't ask.
 
 The demo runs `top`, `vim`, `less`, a few one-off commands and some small animations
-([`demo.go`](demo.go)) in 27 of the terminals. `q` stops any of the first three and the
-animations.
+([`demo.go`](demo.go)) in 27 of the terminals. `q` stops an animation, `top` or `less`.
 
 ## How it works
 

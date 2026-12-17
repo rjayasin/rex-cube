@@ -65,7 +65,7 @@ func demo() error {
 			return err
 		}
 	}
-	fmt.Printf("Started something in %d of the 54 terminals. Press q or ctrl+c in one to stop it.\n", len(demoRuns))
+	fmt.Printf("Started something in %d of the 54 terminals. Press q in one to stop an animation.\n", len(demoRuns))
 	return nil
 }
 
