@@ -29,6 +29,7 @@ type Board struct {
 
 	stands  *Stands
 	shown   [9]square // what is in the panes, in reading order
+	sizes   [9]Size   // the panes' sizes when they last came to rest
 	upright bool      // show every sticker the right way up, whatever its turn
 
 	cube    Cube
@@ -221,12 +222,17 @@ func (b *Board) prepare(id int, size Size) (square, error) {
 		b.rex.Call("session.disown_block", args{"block_ids": []string{q.block}}, nil)
 		return q, nil
 	}
-	b.keep(q.block, size)
+	// A picture fits a pane of about the same size, so leave the terminal alone then.
+	if s, err := b.rex.Size(q.block); err == nil && s.near(size) {
+		b.keep(q.block, s)
+	} else {
+		b.keep(q.block, size)
+	}
 	var err error
-	q.block, err = b.stands.Show(id, q.turns)
+	q.block, err = b.stands.Show(id, q.turns, size)
 	if errors.Is(err, errNoStand) {
 		if err = b.makeStand(); err == nil {
-			q.block, err = b.stands.Show(id, q.turns)
+			q.block, err = b.stands.Show(id, q.turns, size)
 		}
 	}
 	return q, err
@@ -361,10 +367,9 @@ func (b *Board) Resized() {
 // to take the place of, so that their shells redraw now, out of sight, and not as
 // they arrive.
 func (b *Board) fitHidden() {
-	var sizes [9]Size
 	at := map[int]int{} // the square where each sticker in front is
 	for i, q := range b.shown {
-		sizes[i], _ = b.rex.Size(q.block)
+		b.sizes[i], _ = b.rex.Size(q.block)
 		at[q.id] = i
 	}
 	for id, block := range b.blocks() {
@@ -377,8 +382,8 @@ func (b *Board) fitHidden() {
 			// on its own.
 			i = id % 9
 		}
-		if s, err := b.rex.Size(block); err == nil && s != sizes[i] {
-			b.keep(block, sizes[i])
+		if s, err := b.rex.Size(block); err == nil && s != b.sizes[i] && !(front && s.near(b.sizes[i])) {
+			b.keep(block, b.sizes[i])
 		}
 	}
 }
@@ -457,9 +462,9 @@ func (b *Board) swap(flow Vec, start time.Time, d time.Duration) error {
 	focused := win.Focused
 	replace := func(i, id int) error {
 		old := b.shown[i]
-		size, err := b.rex.Size(old.block)
-		if err != nil {
-			return err
+		size := b.sizes[i] // not its size now, because the app may still be animating it
+		if size.Columns == 0 {
+			size, _ = b.rex.Size(old.block)
 		}
 		q, err := b.prepare(id, size)
 		if err != nil {
@@ -635,7 +640,8 @@ func (b *Board) Closed(block string) {
 	}
 }
 
-// busyPrograms lists the programs, other than idle shells, running in blocks.
+// busyPrograms lists the programs, other than idle shells and the demo's
+// animations, running in blocks.
 func busyPrograms(rex *Rex, blocks []string) (programs []string) {
 	for _, block := range blocks {
 		var p struct {
@@ -648,7 +654,7 @@ func busyPrograms(rex *Rex, blocks []string) (programs []string) {
 			continue
 		}
 		f := p.Foreground
-		if strings.HasPrefix(f.Argv0, "-") || slices.Contains([]string{"login", "sh", "bash", "zsh", "fish", "nu", "ksh", "tcsh", "xonsh", "elvish", "pwsh"}, f.Name) {
+		if strings.HasPrefix(f.Argv0, "-") || slices.Contains([]string{"login", "sh", "bash", "zsh", "fish", "nu", "ksh", "tcsh", "xonsh", "elvish", "pwsh", "rexcube"}, f.Name) {
 			continue
 		}
 		programs = append(programs, f.Name)

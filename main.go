@@ -21,6 +21,7 @@ import (
 const usage = `usage: cube [command]
 
   start       open the cube in a new tab (the default)
+  demo        open it with something running in half of the terminals
   stop [-f]   close it (-f: even if programs are running in it)
 
 Everything else is done with keys in the cube's 3D panel.
@@ -35,6 +36,10 @@ func main() {
 	switch cmd {
 	case "start":
 		err = start()
+	case "demo":
+		err = demo()
+	case "show": // what demo runs in the terminals
+		err = show(rest)
 	case "panel": // what start runs in the new tab
 		err = panel(rest)
 	case "stand": // what a pane with a turned sticker runs

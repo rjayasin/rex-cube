@@ -368,7 +368,10 @@ func sizeOf(ws *unix.Winsize) Size {
 	return s
 }
 
-const tailBytes = 128 << 10
+const (
+	tailBytes = 128 << 10
+	feedPause = 200 * time.Millisecond
+)
 
 // Feed keeps the stickers' textures showing what their terminals show. Those in
 // view are read several times a second and the rest every few seconds.
@@ -383,6 +386,7 @@ func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
 	var seen [54]string
 	for {
 		visible, hidden := s.Visible()
+		changed := false
 		for id := 0; id < 54 && !hidden; id++ {
 			now := time.Now()
 			if soon := now.Add(250 * time.Millisecond); visible[id] && due[id].After(soon) {
@@ -407,9 +411,17 @@ func (s *Scene) Feed(rex *Rex, blocks func(id int) string) {
 			size.Columns, size.Rows = min(size.Columns, 200), min(size.Rows, 100)
 			th := &themes[id/9]
 			tex := newTexture(glyphs.Draw(parseScreen(text, size.Columns, size.Rows, 0, th), size.Columns, size.Rows, Cursor{}, th))
-			s.update(func() { s.pose.Textures[id] = tex })
+			s.mu.Lock()
+			s.pose.Textures[id] = tex
+			s.mu.Unlock()
+			changed = true
 		}
-		time.Sleep(60 * time.Millisecond)
+		// Redrawing the whole cube takes far longer than reading a screen, so do it
+		// once for all that changed.
+		if changed {
+			s.update(func() {})
+		}
+		time.Sleep(feedPause)
 	}
 }
 

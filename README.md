@@ -7,6 +7,7 @@ shows the whole cube in 3D with every terminal's live contents on it.
 
     ./cube          # open the cube in a new tab (needs Go, to build)
     ./cube stop     # close it
+    ./demo          # open it with something running in half of the terminals
 
 ## Keys
 
@@ -34,6 +35,10 @@ Start with `REXCUBE_SPEED=2 ./cube` for turns twice as fast.
 rexcube doesn't change your Rex settings. Quitting closes its tab and ends
 whatever is running in it, and asks first if that is more than idle shells.
 Closing the tab doesn't ask.
+
+The demo runs `top`, `vim`, `less`, a few one-off commands and some small animations
+([`demo.go`](demo.go)) in 27 of the terminals. `q` stops any of the first three and the
+animations.
 
 ## How it works
 

@@ -118,9 +118,9 @@ func standMain() error {
 	}
 }
 
-// Show puts a sticker on a stand-in, drawn and ready to place, and returns its
-// block. It is the same one as before if the sticker is still on one.
-func (s *Stands) Show(id, turns int) (string, error) {
+// Show puts a sticker on a stand-in, drawn and ready to place in a pane of a size,
+// and returns its block. It is the same one as before if the sticker is still on one.
+func (s *Stands) Show(id, turns int, size Size) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.all, func(st *Stand) bool { return st.id == id })
@@ -134,6 +134,7 @@ func (s *Stands) Show(id, turns int) (string, error) {
 	if st.id != id {
 		st.id, st.scroll, st.focused = id, 0, false
 		s.rex.Call("session.set_block_label", args{"block_id": st.block, "label": stickerName(id)}, nil)
+		fit(s.rex, st.block, size)
 	}
 	st.turns = turns
 	return st.block, s.draw(st)

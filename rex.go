@@ -138,6 +138,12 @@ type Size struct {
 	CellH         int `json:"cell_height_px"`
 }
 
+// near reports whether two sizes differ by no more than the rounding of panes to
+// whole characters.
+func (s Size) near(t Size) bool {
+	return max(s.Columns-t.Columns, t.Columns-s.Columns) <= 2 && max(s.Rows-t.Rows, t.Rows-s.Rows) <= 2
+}
+
 func (r *Rex) Size(block string) (s Size, err error) {
 	err = r.Term(block, "size", args{}, &s)
 	return
