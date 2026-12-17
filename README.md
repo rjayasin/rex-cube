@@ -113,9 +113,14 @@ Both panes are open for a moment, and two things keep the app from acting on tha
   owner, and the app would squeeze these two into half a pane, so that their shells
   wrapped their prompts. The app gets the new one back 0.4 seconds later.
 
-`F` brings in no new panes, so it uses `session.swap_blocks`, and the app glides the
-panes to their places. If the focused pane leaves, the focus goes to the one that
-takes its place.
+`F` brings in no new stickers, but every sticker's pane changes here too, and none goes
+straight from one square to another. The app would slide a pane that it has been showing
+and not one that has just arrived, so some would slide and others wouldn't. The
+[stand-ins](#turned-panes-standgo) stay where they are and show the next sticker. With
+`o`, a terminal leaves the grid during the turn, and a picture takes its new place until
+it is back.
+
+The focus stays in the same square.
 
 Turns run one at a time from a queue, and speed up when several are waiting. If
 a step fails, say because you moved a pane out of the grid, the panel rebuilds

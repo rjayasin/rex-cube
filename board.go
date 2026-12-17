@@ -258,10 +258,12 @@ func (b *Board) release(block string) {
 }
 
 // prepare gets a sticker ready for a pane of a size, and returns the square. A
-// sticker that is the right way up is shown by its own terminal.
-func (b *Board) prepare(id int, size Size) (square, error) {
+// sticker that is the right way up is shown by its own terminal, unless only a picture
+// of it is wanted. Others are shown by a stand-in: the one in the pane now, if there is
+// one, or else a hidden one.
+func (b *Board) prepare(id int, size Size, now string, picture bool) (square, error) {
 	q := square{id: id, turns: b.turnsOf(id), block: b.block(id)}
-	if q.turns == 0 {
+	if q.turns == 0 && !picture {
 		if size.Columns > 0 { // not when the cube opens, as the app knows the size first
 			b.hold(q.block, size) // so that it arrives already laid out
 			b.release(q.block)
@@ -275,13 +277,13 @@ func (b *Board) prepare(id int, size Size) (square, error) {
 		b.keep(q.block, size)
 	}
 	var err error
-	q.block, err = b.stands.Show(id, q.turns, size)
+	q.block, err = b.stands.Show(now, id, q.turns, size)
 	if errors.Is(err, errNoStand) {
 		if err = b.makeStand(); err == nil {
-			q.block, err = b.stands.Show(id, q.turns, size)
+			q.block, err = b.stands.Show(now, id, q.turns, size)
 		}
 	}
-	if err == nil && size.Columns > 0 {
+	if err == nil && size.Columns > 0 && q.block != now {
 		b.hold(q.block, size)
 		b.release(q.block)
 	}
@@ -302,7 +304,7 @@ func (b *Board) arrange(split Split) error {
 	size := b.tile()
 	var want [9]square
 	for i, id := range b.cube.Front() {
-		q, err := b.prepare(id, size)
+		q, err := b.prepare(id, size, "", false)
 		if err != nil { // better the wrong way up than not at all
 			q = square{id: id, block: b.block(id)}
 		}
@@ -388,13 +390,11 @@ func (b *Board) divide(before, after, direction string, ratio float64) error {
 }
 
 func (b *Board) keepStands() {
-	var ids []int
+	var blocks []string
 	for _, q := range b.shown {
-		if q.turns != 0 {
-			ids = append(ids, q.id)
-		}
+		blocks = append(blocks, q.block)
 	}
-	b.stands.Keep(ids)
+	b.stands.Keep(blocks)
 }
 
 // Split is how the window is divided between the panes and the panel.
@@ -569,13 +569,13 @@ func (b *Board) swap(flow Vec, start time.Time, d time.Duration) error {
 	// in line with a new one. The panes of a column are above each other, so a pane
 	// that opened below would have the whole column resized to fit four.
 	focused := win.Focused
-	replace := func(i, id int) error {
+	replace := func(i, id int, picture bool) error {
 		old := b.shown[i]
 		size := b.sizes[i] // not its size now, because the app may still be animating it
 		if size.Columns == 0 {
 			size, _ = b.rex.Size(old.block)
 		}
-		q, err := b.prepare(id, size)
+		q, err := b.prepare(id, size, old.block, picture)
 		if err != nil {
 			return err
 		}
@@ -601,24 +601,33 @@ func (b *Board) swap(flow Vec, start time.Time, d time.Duration) error {
 		stays = stays && slices.ContainsFunc(b.shown[:], func(q square) bool { return q.id == id })
 	}
 	if stays {
-		// The same stickers, spun around. Turn each one, and then have them trade
-		// places, which the app animates.
-		for i, q := range b.shown {
-			if q.turns != b.turnsOf(q.id) {
-				if err := replace(i, q.id); err != nil {
-					return err
-				}
-			}
-		}
+		// The same stickers, spun around. The app would slide a pane that it has been
+		// showing to another square, but not one that has only just arrived. So that
+		// they all act alike, no pane goes from one square to another. Stand-ins stay
+		// and show another sticker. Terminals that are the right way up before and after
+		// leave the grid for a while, with a picture in their new squares.
+		was := b.shown
+		var pictures []int // the squares
 		for i, id := range front {
-			if b.shown[i].id == id {
+			if was[i].id == id && was[i].turns == b.turnsOf(id) {
 				continue
 			}
-			j := slices.IndexFunc(b.shown[:], func(q square) bool { return q.id == id })
-			if err := b.rex.Call("session.swap_blocks", args{"block_id": b.shown[i].block, "other_block_id": b.shown[j].block}, nil); err != nil {
+			elsewhere := slices.ContainsFunc(was[:], func(q square) bool { return q.block == b.block(id) }) && was[i].id != id
+			picture := elsewhere && b.turnsOf(id) == 0
+			if picture {
+				pictures = append(pictures, i)
+			}
+			if err := replace(i, id, picture); err != nil {
 				return err
 			}
-			b.shown[i], b.shown[j] = b.shown[j], b.shown[i]
+		}
+		if len(pictures) > 0 {
+			time.Sleep(time.Until(start.Add(max(d, 200*time.Millisecond))))
+		}
+		for _, i := range pictures {
+			if err := replace(i, front[i], false); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -638,7 +647,7 @@ func (b *Board) swap(flow Vec, start time.Time, d time.Duration) error {
 				at = i % 3
 			}
 			if at == rank && b.shown[i].id != id {
-				if err := replace(i, id); err != nil {
+				if err := replace(i, id, false); err != nil {
 					return err
 				}
 			}

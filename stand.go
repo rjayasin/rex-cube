@@ -118,23 +118,25 @@ func standMain() error {
 	}
 }
 
-// Show puts a sticker on a stand-in, drawn and ready to place in a pane of a size,
-// and returns its block. It is the same one as before if the sticker is still on one.
-func (s *Stands) Show(id, turns int, size Size) (string, error) {
+// Show puts a sticker on a stand-in, and returns its block. It uses the one whose
+// block is now if there is one, where it is. Otherwise it takes one that is free, drawn
+// and ready to place in a pane of a size.
+func (s *Stands) Show(now string, id, turns int, size Size) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := slices.IndexFunc(s.all, func(st *Stand) bool { return st.id == id })
+	i := slices.IndexFunc(s.all, func(st *Stand) bool { return st.block == now })
 	if i < 0 {
 		i = slices.IndexFunc(s.all, func(st *Stand) bool { return st.id < 0 })
-	}
-	if i < 0 {
-		return "", errNoStand
+		if i < 0 {
+			return "", errNoStand
+		}
+		s.all[i].focused = false
+		fit(s.rex, s.all[i].block, size)
 	}
 	st := s.all[i]
 	if st.id != id {
-		st.id, st.scroll, st.focused = id, 0, false
+		st.id, st.scroll = id, 0
 		s.rex.Call("session.set_block_label", args{"block_id": st.block, "label": stickerName(id)}, nil)
-		fit(s.rex, st.block, size)
 	}
 	st.turns = turns
 	return st.block, s.draw(st)
@@ -142,13 +144,13 @@ func (s *Stands) Show(id, turns int, size Size) (string, error) {
 
 var errNoStand = errors.New("no stand-in pane is free")
 
-// Keep frees the stand-ins of all stickers but these, and draws those again soon,
-// in case the app missed a picture that was drawn before it showed the pane.
-func (s *Stands) Keep(ids []int) {
+// Keep frees all stand-ins but these, and draws those again soon, in case the app
+// missed a picture that was drawn before it showed the pane.
+func (s *Stands) Keep(blocks []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, st := range s.all {
-		if !slices.Contains(ids, st.id) {
+		if !slices.Contains(blocks, st.block) {
 			st.id = -1
 		}
 		st.drawn = ""
